@@ -129,6 +129,36 @@ def test_claude_connect_writes_its_config(plans, studio, tmp_path, monkeypatch):
         _running.clear()
 
 
+def test_the_app_downloads_the_3d_model_as_a_cad_file(plans):
+    import io
+    import urllib.request
+
+    import ezdxf
+
+    from floorplan.studio import _running, start
+
+    url = start(None, open_browser=False)
+    try:
+        for f in ("house.json", "out/two-storey-house.glb"):  # from the plan, and from a 3D file made from it
+            with urllib.request.urlopen(url + "api/file/cad3d?path=" + f, timeout=120) as r:
+                assert r.headers["Content-Disposition"] == 'attachment; filename="two-storey-house-3d.dxf"'
+                doc = ezdxf.read(io.StringIO(r.read().decode("utf-8")))
+            assert len(doc.modelspace().query("MESH")) > 10 and "3D-FIRST-FLOOR-WALL" in doc.layers
+        stray = plans / "out" / "loose.glb"  # a GLB from elsewhere: converted as it is
+        shutil.copy(plans / "out" / "two-storey-house.glb", stray)
+        with urllib.request.urlopen(url + "api/file/cad3d?path=out/loose.glb", timeout=120) as r:
+            assert 'filename="loose-3d.dxf"' in r.headers["Content-Disposition"]
+            assert len(ezdxf.read(io.StringIO(r.read().decode("utf-8"))).modelspace().query("MESH")) > 10
+        for bad in ("notes.txt", "../secret.json"):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                _call(url + "api/file/cad3d?path=" + bad)
+            assert e.value.code == 400
+        assert not list(plans.rglob("*-3d.dxf"))  # downloaded, not saved into the plans folder
+    finally:
+        _running.pop("httpd").shutdown()
+        _running.clear()
+
+
 def test_claude_tools_go_through_the_files(plans):
     from mcp.server.mcpserver import Image
 

@@ -311,6 +311,29 @@ def make_handler(studio: Studio, port_ref: list):
                 if url.path == "/raw":
                     p = LIB.resolve(q["path"])
                     return self._raw(p, download="download" in q)
+                if url.path == "/api/file/cad3d":  # the 3D model as a CAD file (DXF), downloaded, not saved
+                    from .. import cad3d
+                    from ..model3d import build_model3d
+
+                    p = LIB.resolve(q["path"])
+                    with studio.lock:
+                        src = LIB.sibling_plan(p)
+                        if src is not None:  # from the plan: layers per storey and kind
+                            plan = Plan.load(src)
+                            doc, name = cad3d.model_doc(build_model3d(plan, studio.rules()), plan.name), LIB._slug(plan.name)
+                        elif p.suffix.lower() == ".glb":
+                            doc, name = cad3d.glb_doc(p), LIB._slug(p.stem) or "model"
+                        else:
+                            raise ValueError("this file has no 3D model to turn into a CAD file")
+                    body = cad3d.dxf_bytes(doc)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/dxf")
+                    self.send_header("Content-Disposition", f'attachment; filename="{name}-3d.dxf"')
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return None
                 if url.path == "/api/rules/download":
                     body = user_rules_file().read_bytes() if user_rules_file().exists() else b"# no changes from the defaults yet\n"
                     self.send_response(200)

@@ -78,7 +78,11 @@ async function main() {
   let h = `<div class="top"><div><h1>${esc(d.name || path.split('/').pop())}</h1><div class="kind">${esc(d.what)} · <code>${esc(path)}</code> · ${d.size_kb} KB</div><div id="msg" role="status"></div></div><div class="actions">`;
   if (d.kind === 'plan') h += `<button class="primary" data-act="show">Use in Materials and Rules</button>`;
   if (d.kind === '3D viewer') h += `<button data-act="full">Full screen</button>`;
-  h += `<a class="btn" href="/raw?path=${enc(path)}&download=1">Download</a><button data-act="reveal">Show in folder</button></div></div>`;
+  h += `<a class="btn" href="/raw?path=${enc(path)}&download=1">Download</a>`;
+  // the 3D model as a CAD file: from the plan (or the plan a 3D file was made from), or straight from a GLB
+  if (d.kind === 'plan' || (['3D viewer', '3D model', 'BIM model'].includes(d.kind) && d.made_from_plan) || (d.kind === '3D model' && path.toLowerCase().endsWith('.glb')))
+    h += `<a class="btn" href="/api/file/cad3d?path=${enc(path)}" title="The 3D model as a DXF for AutoCAD or BricsCAD: a 3D mesh per wall, slab, door and window, a layer per storey and kind, in millimetres">Download 3D as CAD (DXF)</a>`;
+  h += `<button data-act="reveal">Show in folder</button></div></div>`;
   if (group && group.files.length > 1) {
     h += `<div class="files" aria-label="Files of this plan" style="margin-top:12px">${group.files.map(f => `<a href="/file?path=${enc(f.path)}" ${f.path === path ? 'aria-current="page"' : ''}>${esc(f.name)}</a>`).join('')}</div>`;
   }

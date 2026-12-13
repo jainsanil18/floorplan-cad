@@ -449,14 +449,18 @@ class PlanSession:
         if not s["ok"] and not force:
             return {"exported": False, "reason": f"{s['error_count']} rule errors; fix them or pass force=true", "errors": s["errors"]}
         fmt = fmt.lower()
-        ext = {"html": "-3d.html", "glb": ".glb", "ifc": ".ifc"}
+        ext = {"html": "-3d.html", "glb": ".glb", "ifc": ".ifc", "dxf": "-3d.dxf"}
         if fmt not in ext:
-            raise ValueError("format must be html, glb or ifc")
+            raise ValueError("format must be html, glb, ifc or dxf")
         p = Path(path) if path else self.workdir / f"{_slug(self.plan.name)}{ext[fmt]}"
         if fmt == "html":
             export_html(self.plan, self.rules, p, inline_engine=inline_engine, rules_name=self._rules_name())
         elif fmt == "glb":
             export_glb(build_model3d(self.plan, self.rules), p, self.rules)
+        elif fmt == "dxf":
+            from .cad3d import export_dxf3d
+
+            export_dxf3d(build_model3d(self.plan, self.rules), p, self.plan.name)
         else:
             export_ifc(self.plan, self.rules, p)
         return {"exported": True, "file": str(p), "forced_with_errors": (not s["ok"])}

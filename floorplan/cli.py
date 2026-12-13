@@ -26,12 +26,13 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--png", help="also write a PNG preview here")
     e.add_argument("--force", action="store_true", help="export even with rule errors")
 
-    t = sub.add_parser("export3d", help="write 3D outputs: interactive HTML viewer, GLB, IFC, PNG")
+    t = sub.add_parser("export3d", help="write 3D outputs: interactive HTML viewer, GLB, IFC, 3D DXF, PNG")
     t.add_argument("plan")
     t.add_argument("--html", help="interactive viewer (one file, works offline)")
     t.add_argument("--cdn", action="store_true", help="viewer loads three.js from a CDN instead of inlining it")
     t.add_argument("--glb", help="glTF binary for Blender, web viewers, phones")
     t.add_argument("--ifc", help="IFC4 BIM file")
+    t.add_argument("--dxf", help="the 3D model as a CAD file (DXF with a MESH per part) for AutoCAD, BricsCAD")
     t.add_argument("--png", help="3D preview image")
     t.add_argument("--view", default="dollhouse", help="preview view: dollhouse, dollhouse_sw, dollhouse_ne, dollhouse_nw, top, south")
     t.add_argument("--cut", type=float, help="preview cut height in mm (dollhouse slice)")
@@ -100,8 +101,12 @@ def main(argv: list[str] | None = None) -> int:
         from .viewer import export_html
 
         name = Path(a.rules).stem if a.rules else "defaults"
-        if not any((a.html, a.glb, a.ifc, a.png)):
+        if not any((a.html, a.glb, a.ifc, a.dxf, a.png)):
             a.html = str(Path(a.plan).with_name(Path(a.plan).stem + "-3d.html"))
+        if a.dxf:
+            from .cad3d import export_dxf3d
+
+            print(f"wrote {export_dxf3d(build_model3d(plan, rules), a.dxf, plan.name)}")
         if a.html:
             print(f"wrote {export_html(plan, rules, a.html, inline_engine=not a.cdn, rules_name=name)}")
         if a.glb:

@@ -412,10 +412,11 @@ def preview_3d(view: Literal["dollhouse", "dollhouse_sw", "dollhouse_ne", "dollh
 
 
 @tool
-def export_3d(format: Literal["html", "glb", "ifc"] = "html", path: str | None = None, force: bool = False,
+def export_3d(format: Literal["html", "glb", "ifc", "dxf"] = "html", path: str | None = None, force: bool = False,
               inline_engine: bool = True) -> str:
     """Write the 3D model. html = interactive viewer in one file (inline_engine=false loads three.js from a CDN instead,
-    for a much smaller file); glb = glTF for Blender/web/phones; ifc = IFC4 BIM with walls, doors, windows and rooms.
+    for a much smaller file); glb = glTF for Blender/web/phones; ifc = IFC4 BIM with walls, doors, windows and rooms;
+    dxf = the 3D model as a CAD file for AutoCAD/BricsCAD (a MESH per part, a layer per storey and kind, millimetres).
     Refuses while rule errors remain unless force=true."""
     return _j(S.export_3d(format, path, force, inline_engine))
 
