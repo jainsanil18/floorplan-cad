@@ -44,7 +44,7 @@ Section "Floorplan CAD"
   ; an update replaces the old program files; plans and settings live in the plans folder, not here
   RMDir /r "$INSTDIR\_internal"
   SetOutPath "$INSTDIR"
-  File /r "${SRC}/*"
+  File /r "${SRC}\*"  ; a backslash: Windows makensis finds no files after "/*"; Linux makensis converts it
   WriteUninstaller "$INSTDIR\Uninstall Floorplan CAD.exe"
   CreateShortcut "$SMPROGRAMS\Floorplan CAD.lnk" "$INSTDIR\Floorplan CAD.exe"
   CreateShortcut "$DESKTOP\Floorplan CAD.lnk" "$INSTDIR\Floorplan CAD.exe"
