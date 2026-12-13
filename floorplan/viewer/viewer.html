@@ -259,9 +259,12 @@ const tags = M.rooms.map(r => {
 // --- camera ------------------------------------------------------------------------
 // distance at which the whole model fits the canvas, whichever of its sides is tighter
 function fit(scale = 1) {
+  // a hidden page has no size (aspect 0): that would put the camera infinitely far away, so use a sane default
+  if (!(cam.aspect > 0) || !Number.isFinite(cam.aspect)) return radius * 3 * scale;
   const v = cam.fov * Math.PI / 360, h = Math.atan(Math.tan(v) * cam.aspect);
   return radius / Math.sin(Math.min(v, h)) * 0.92 * scale;
 }
+const finite = o => Object.values(o).every(Number.isFinite);
 const cv = {az: -50, el: 48, dist: radius * 3, tx: center.x, ty: 0.4, tz: center.z};
 const aim = () => Math.max(0.4, Math.min(cut, H) / 2 - 0.4);  // look at the middle of what's showing
 let touched = false;
@@ -272,9 +275,17 @@ let cut = floorCut(S[0]), selected = -1;
 
 const camKey = 'floorplan-cam:' + M.name;
 if (M.keep_camera) {
-  try { const saved = JSON.parse(sessionStorage.getItem(camKey)); if (saved) { Object.assign(cv, saved.cv); cut = Math.min(saved.cut, H); touched = true; } } catch (e) {}
+  // a camera saved with a missing or broken number (NaN and Infinity are saved as null) would leave the view
+  // empty for the rest of the session: only a camera whose every number is finite comes back
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(camKey));
+    if (saved && saved.cv && finite({...cv, ...saved.cv}) && Number.isFinite(saved.cut) && saved.cut > 0 && saved.cv.dist > 0) {
+      Object.assign(cv, saved.cv); cut = Math.min(saved.cut, H); touched = true;
+    } else if (saved) sessionStorage.removeItem(camKey);
+  } catch (e) {}
 }
 function place() {
+  if (!finite(cv) || !(cv.dist > 0)) Object.assign(cv, {az: -50, el: 48, dist: fit(), tx: center.x, ty: aim(), tz: center.z});
   if (M.keep_camera) try { sessionStorage.setItem(camKey, JSON.stringify({cv, cut})); } catch (e) {}
   const a = cv.az * Math.PI / 180, e = cv.el * Math.PI / 180;
   cam.position.set(cv.tx + cv.dist * Math.cos(e) * Math.cos(a), cv.ty + cv.dist * Math.sin(e), cv.tz - cv.dist * Math.cos(e) * Math.sin(a));
@@ -410,7 +421,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
 theme();
 const sizer = new ResizeObserver(() => {
   const w = stage.clientWidth, h = stage.clientHeight;
-  renderer.setSize(w, h, false); cam.aspect = w / Math.max(h, 1); cam.updateProjectionMatrix();
+  if (!w || !h) return;  // hidden (the app's Files tab): keep the last real size until it is shown again
+  renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
   if (!touched && !anim) cv.dist = fit();
   dirty = true;
 });

@@ -138,6 +138,19 @@ def _call(url, body=None, host=None):
         return r.status, r.read()
 
 
+def test_viewer_survives_starting_hidden():
+    """The app opens on the Files tab, where the 3D view is hidden and 0x0. Its camera distance then came out
+    infinite, was saved as null, and the Materials and Rules tabs showed an empty 3D view for the rest of the
+    session. The viewer must ignore a 0x0 size and refuse a saved camera with a missing number."""
+    from floorplan import viewer
+
+    src = (Path(viewer.__file__).parent / "viewer.html").read_text(encoding="utf-8")
+    assert "if (!w || !h) return;" in src  # the resize observer skips a hidden (0x0) page
+    assert "if (!(cam.aspect > 0)" in src  # fit() never divides by a zero-width view
+    assert "finite({...cv, ...saved.cv})" in src and "sessionStorage.removeItem(camKey)" in src
+    assert "if (!finite(cv)" in src  # place() repairs a broken camera rather than drawing nothing
+
+
 def test_studio_web_api(studio):
     from floorplan.studio import _running, start
 
