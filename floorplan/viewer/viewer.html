@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<meta name="claude:search" content="Interactive 3D model of a floor plan, generated from the same data as its CAD drawing. Orbit, pan and zoom around a dollhouse view, slice the walls at any height, switch to top or elevation views, and pick a room to fly to it. Floors use the plan's colour rules; doors, windows and room areas are shown. Also called a 3D floor plan viewer or dollhouse view.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><!-- the fonts never hold up the page: offline it draws at once in the system font -->
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f3ece8);--mute:light-dark(#5a5a5a,#b8ada7);--line:light-dark(#e4e4e4,#2f2622);--soft:light-dark(#f3f3f3,#211915);--acc:#ff4a1c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+main{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);height:100%}
+aside{border-right:1px solid var(--line);overflow-y:auto;padding:22px 20px 28px;display:flex;flex-direction:column;gap:22px;background:var(--bg)}
+h1{font:800 clamp(32px,4vw,44px)/1.05 "Sofia Sans Condensed","Arial Narrow",sans-serif;margin:0}
+.sub{color:var(--mute);font-size:14px;margin:6px 0 0}
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border-top:3px solid var(--ink);padding-top:12px;margin:0}
+.figs div{display:flex;flex-direction:column}
+.figs dd{margin:0;font:800 30px/1 "Sofia Sans Condensed","Arial Narrow",sans-serif;order:-1}
+.figs dt{font-size:13px;color:var(--mute);margin-top:4px}
+fieldset{border:0;margin:0;padding:0}
+legend,.lab{display:block;font-weight:600;font-size:14px;margin:0 0 8px;padding:0}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;cursor:pointer}
+button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+#toggles button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input[type=range]{width:100%;accent-color:var(--acc);height:44px;margin:0}
+.lab span{font-weight:400;color:var(--mute);font-variant-numeric:tabular-nums}
+#rooms{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+#rooms button{width:100%;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;border:0;border-radius:6px;padding:6px 8px}
+#rooms button:hover{background:var(--soft)}
+#rooms .fl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute,#8a817b);padding:10px 8px 2px}
+#rooms .fl:first-child{padding-top:0}
+#rooms button[aria-pressed=true]{background:var(--soft);color:var(--ink);box-shadow:inset 3px 0 0 var(--acc)}
+.sw{width:14px;height:14px;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
+.rn{display:block;font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{display:block;height:4px;background:var(--line);border-radius:2px;margin-top:5px}
+.bar i{display:block;height:100%;background:var(--ink);border-radius:2px}
+.ra{font-variant-numeric:tabular-nums;font-size:14px;color:var(--mute)}
+#stage{position:relative;overflow:hidden;background:var(--bg);touch-action:none}
+canvas{display:block;width:100%;height:100%;cursor:grab}
+canvas:active{cursor:grabbing}
+.tag{position:absolute;left:0;top:0;pointer-events:none;text-align:center;font-size:13px;line-height:1.2;white-space:nowrap;color:#141414;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 8px #fff}
+.tag b{display:block;font-size:14px;font-weight:600}
+.tag.on b{color:var(--acc)}
+#hint{position:absolute;left:16px;right:16px;bottom:12px;font-size:13px;color:var(--mute);pointer-events:none}
+#status{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);padding:16px;text-align:center}
+@media(max-width:760px){body{overflow:auto}main{grid-template-columns:minmax(0,1fr);height:auto}#stage{height:62vh;order:-1}aside{border-right:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<main>
+<aside>
+ <header><h1>__TITLE__</h1><p class="sub" id="sub">3D model built from the floor plan</p></header>
+ <dl class="figs" id="figs"></dl>
+ <fieldset><legend>View</legend><div class="row" id="views"></div></fieldset>
+ <fieldset id="floorset" hidden><legend>Floor</legend><div class="row" id="floors"></div></fieldset>
+ <div><label class="lab" for="cut">Cut height <span id="cutv"></span></label><input type="range" id="cut" min="0.3" step="0.05"></div>
+ <fieldset><legend>Show</legend><div class="row" id="toggles"></div></fieldset>
+ <div><div class="lab" id="roomslab">Rooms</div><ul id="rooms" aria-labelledby="roomslab"></ul></div>
+</aside>
+<div id="stage"><canvas id="c" aria-label="3D model of the floor plan. Drag to orbit."></canvas><div id="tags"></div><div id="hint">Drag to orbit · right-drag or Shift-drag to pan · scroll or pinch to zoom · double-click a room</div><div id="status">Loading the 3D engine…</div></div>
+</main>
+<script type="application/json" id="model">__MODEL_JSON__</script>
+<script type="text/plain" id="three-src">__THREE_B64__</script>
+<script type="module">
+{
+const M = JSON.parse(document.getElementById('model').textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// --- side panel (works before the engine loads) ---------------------------------
+const S = M.storeys, multi = S.length > 1;
+const figs = [[M.carpet_m2.toFixed(1), 'm² carpet area'], [M.built_m2.toFixed(1), 'm² built-up'], [M.rooms.length, 'rooms']];
+if (multi) figs.push([S.length, 'storeys']);
+$('figs').innerHTML = figs.map(([v, l]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('');
+$('sub').textContent = multi
+  ? `3D model built from the floor plan · ${S.length} storeys${M.stairs ? ` · ${M.stairs} stair${M.stairs > 1 ? 's' : ''}` : ''} · rules: ${M.rules}`
+  : `3D model built from the floor plan · walls ${S[0].wall_height.toFixed(2)} m · rules: ${M.rules}`;
+const maxA = Math.max(...M.rooms.map(r => r.area_m2), 1);
+const order = M.rooms.map((r, i) => i).sort((a, b) => (M.rooms[a].storey - M.rooms[b].storey) || (M.rooms[b].area_m2 - M.rooms[a].area_m2));
+$('rooms').innerHTML = order.map((i, k) => { const r = M.rooms[i]; const head = multi && (k === 0 || M.rooms[order[k - 1]].storey !== r.storey) ? `<li class="fl">${esc(S.find(s => s.index === r.storey)?.name ?? '')}</li>` : ''; return `${head}<li><button data-i="${i}" aria-pressed="false"><span class="sw" style="background:rgb(${r.color.slice(0,3).join(',')})"></span><span><span class="rn">${esc(r.name)}</span><span class="bar"><i style="width:${(100 * r.area_m2 / maxA).toFixed(1)}%"></i></span></span><span class="ra">${r.area_m2.toFixed(1)} m²</span></button></li>`; }).join('');
+
+let THREE;
+try {
+  const src = $('three-src').textContent.trim();
+  if (!src) throw new Error('no inline engine');
+  THREE = await import(URL.createObjectURL(new Blob([bytes(src)], {type: 'text/javascript'})));
+} catch (e) {
+  try { THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js'); }
+  catch (e2) { $('status').textContent = 'The 3D engine could not load. Check your connection and reload.'; throw e2; }
+}
+$('status').remove();
+
+// --- scene -----------------------------------------------------------------------
+const canvas = $('c'), stage = $('stage');
+const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.localClippingEnabled = true;
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(35, 1, 0.05, 1000);
+const [lo, hi] = M.bounds.map(v => new THREE.Vector3(...v));
+const center = lo.clone().add(hi).multiplyScalar(0.5);
+const radius = hi.clone().sub(lo).length() / 2;
+const H = M.height;
+const clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), H);
+const srgb = c => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
+
+const kinds = {}, floors = {};
+// box-projected UVs in metres: each triangle takes the two axes it is flattest in, so a texture shows at its
+// real size on walls, floors and step faces alike (the texture's repeat is 1 / its size in metres)
+function boxUV(g) {
+  const p = g.attributes.position.array, uv = new Float32Array(p.length / 3 * 2);
+  for (let t = 0; t < p.length; t += 9) {
+    const ax = p[t+3]-p[t], ay = p[t+4]-p[t+1], az = p[t+5]-p[t+2], bx = p[t+6]-p[t], by = p[t+7]-p[t+1], bz = p[t+8]-p[t+2];
+    const nx = Math.abs(ay*bz - az*by), ny = Math.abs(az*bx - ax*bz), nz = Math.abs(ax*by - ay*bx);
+    for (let k = 0; k < 3; k++) {
+      const x = p[t+3*k], y = p[t+3*k+1], z = p[t+3*k+2], o = (t / 3 + k) * 2;
+      if (nx >= ny && nx >= nz) { uv[o] = z; uv[o+1] = y; } else if (ny >= nz) { uv[o] = x; uv[o+1] = z; } else { uv[o] = x; uv[o+1] = y; }
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+const geom = b64 => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bytes(b64).buffer), 3)); g.computeVertexNormals(); boxUV(g); return g; };
+
+// --- materials: which one each part uses comes from the finishes; the Studio can swap them live ---------
+let LOOK = {materials: M.materials || {}, finishes: M.finishes || {}};
+const SLOT = M.slots || {};
+const texCache = new Map();
+function texFor(id, m) {
+  if (!m.map) return null;
+  const key = id + '|' + m.map + '|' + m.size;
+  if (!texCache.has(key)) {
+    const t = new THREE.TextureLoader().load(m.map, () => { dirty = true; });
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.repeat.set(1 / m.size, 1 / m.size);
+    texCache.set(key, t);
+  }
+  return texCache.get(key);
+}
+function matId(kind, rtype) {
+  let f = LOOK.finishes[SLOT[kind]];
+  if (f && typeof f === 'object') f = (rtype && f[rtype]) || f.default;
+  return f && LOOK.materials[f] ? f : null;
+}
+const DEF = {glass: [0.1, 0], rail: [0.4, 0.3], guard: [0.4, 0.3]};
+function style(mesh) {
+  const p = mesh.userData, id = matId(p.kind, p.rtype), m = id ? LOOK.materials[id] : null, mat = mesh.material;
+  const map = m ? texFor(id, m) : null;
+  const a = m ? m.opacity : p.fallback[3] / 255;
+  mat.map = map;
+  mat.color = map ? (m.tint ? srgb(m.tint) : new THREE.Color(1, 1, 1)) : srgb(m ? m.color : p.fallback);
+  [mat.roughness, mat.metalness] = m ? [m.roughness, m.metalness] : (DEF[p.kind] || [0.85, 0]);
+  mat.transparent = a < 1; mat.opacity = a; mat.depthWrite = a >= 1;
+  mesh.castShadow = a >= 1 && p.kind !== 'floor';
+  mat.needsUpdate = true;
+}
+for (const p of M.parts) {
+  // stair handrails, like the stairs, are shown whole on their own floor and never cut
+  const mat = new THREE.MeshStandardMaterial({side: THREE.DoubleSide, clippingPlanes: p.kind === 'rail' ? [] : [clip], clipShadows: true});
+  const mesh = new THREE.Mesh(geom(p.pos), mat);
+  mesh.receiveShadow = p.kind !== 'glass';
+  mesh.userData = p;
+  style(mesh);
+  scene.add(mesh);
+  (kinds[p.kind] ||= []).push(mesh);
+  if (p.room != null && p.kind === 'floor') floors[p.room] = mesh;
+}
+// --- stairs: rebuilt from their height field whenever the cut moves --------------------
+// three.js coords: x east, y up, z south. Tops are lighter than risers so each step reads.
+const stairMat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, clipShadows: true});
+function styleStairs() {
+  const id = matId('stair'), m = id ? LOOK.materials[id] : null;
+  stairMat.map = m ? texFor(id, m) : null;
+  stairMat.roughness = m ? m.roughness : 0.8; stairMat.metalness = m ? m.metalness : 0;
+  stairMat.needsUpdate = true;
+}
+const stairs = (M.stair_grids || []).map(g => {
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), stairMat);
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.userData = {kind: 'stair', name: g.name};
+  scene.add(mesh); (kinds.stair ||= []).push(mesh);
+  return {g, mesh};
+});
+function buildStair({g, mesh}, cap) {
+  // a textured stair keeps the texture's colours; tops a touch lighter than risers so each step reads
+  const id = matId('stair'), m = id ? LOOK.materials[id] : null, textured = !!(m && m.map);
+  const base = textured ? (m.tint ? srgb(m.tint) : new THREE.Color(1, 1, 1)) : srgb(m ? m.color : g.rgba);
+  const P = [], C = [], top = textured ? base.clone() : base.clone().offsetHSL(0, 0, 0.05), side = base.clone().multiplyScalar(0.78);
+  const nx = g.h.length, ny = g.h[0].length, y0 = g.y0;
+  const H = (i, j) => (i >= 0 && i < nx && j >= 0 && j < ny) ? Math.min(g.h[i][j], cap) : 0;
+  const quad = (pts, c) => { for (const k of [0, 1, 2, 0, 2, 3]) { P.push(...pts[k]); C.push(c.r, c.g, c.b); } };
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const z = H(i, j); if (z <= 0.0005) continue;
+    const [x1, x2, a, b] = [g.xs[i], g.xs[i + 1], g.zs[j], g.zs[j + 1]], t = y0 + z;
+    quad([[x1, t, a], [x2, t, a], [x2, t, b], [x1, t, b]], top);
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const lo = y0 + Math.min(H(i + di, j + dj), z); if (lo >= t - 0.0005) continue;
+      const e = di === 1 ? [[x2, a], [x2, b]] : di === -1 ? [[x1, b], [x1, a]] : dj === 1 ? [[x2, b], [x1, b]] : [[x1, a], [x2, a]];
+      quad([[e[0][0], lo, e[0][1]], [e[1][0], lo, e[1][1]], [e[1][0], t, e[1][1]], [e[0][0], t, e[0][1]]], side);
+    }
+  }
+  mesh.geometry.dispose();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  geo.computeVertexNormals();
+  boxUV(geo);
+  mesh.geometry = geo;
+}
+styleStairs();
+// The Studio page posts new materials/finishes here and the model restyles in place, keeping the camera.
+addEventListener('message', e => {
+  const d = e.data;
+  if (!d || d.type !== 'floorplan-look' || e.source !== parent) return;
+  LOOK = {materials: d.materials || LOOK.materials, finishes: d.finishes || LOOK.finishes};
+  for (const list of Object.values(kinds)) for (const mesh of list) if (mesh.userData.fallback) style(mesh);
+  styleStairs();
+  for (const st of stairs) if (st.built) buildStair(st, Infinity);
+  dirty = true;
+});
+const capMat = new THREE.MeshBasicMaterial({color: srgb(M.cap_rgba), side: THREE.DoubleSide});
+// section caps: one pair per storey (outline with door/window gaps, and without)
+const caps = S.map(s => { const c = {s, cut: new THREE.Mesh(geom(s.caps.cut), capMat), solid: new THREE.Mesh(geom(s.caps.solid), capMat)}; scene.add(c.cut, c.solid); return c; });
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d2ca, 1.7));
+const sun = new THREE.DirectionalLight(0xffffff, 2.3);
+sun.position.copy(center).add(new THREE.Vector3(radius * 1.2, radius * 2.4, radius * 1.6));
+sun.target.position.copy(center);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left: -radius * 1.3, right: radius * 1.3, top: radius * 1.3, bottom: -radius * 1.3, near: 0.5, far: radius * 8});
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(radius * 8, radius * 8), new THREE.ShadowMaterial({opacity: 0.14}));
+ground.rotation.x = -Math.PI / 2;
+ground.position.set(center.x, lo.y - 0.002, center.z);
+ground.receiveShadow = true;
+scene.add(ground);
+
+// --- labels ------------------------------------------------------------------------
+const tags = M.rooms.map(r => {
+  const d = document.createElement('div');
+  d.className = 'tag';
+  d.innerHTML = `<b>${esc(r.name)}</b>${r.area_m2.toFixed(1)} m²`;
+  $('tags').appendChild(d);
+  return {r, d, p: new THREE.Vector3(r.x, r.y + 0.05, r.z)};
+});
+
+// --- camera ------------------------------------------------------------------------
+// distance at which the whole model fits the canvas, whichever of its sides is tighter
+function fit(scale = 1) {
+  const v = cam.fov * Math.PI / 360, h = Math.atan(Math.tan(v) * cam.aspect);
+  return radius / Math.sin(Math.min(v, h)) * 0.92 * scale;
+}
+const cv = {az: -50, el: 48, dist: radius * 3, tx: center.x, ty: 0.4, tz: center.z};
+const aim = () => Math.max(0.4, Math.min(cut, H) / 2 - 0.4);  // look at the middle of what's showing
+let touched = false;
+let anim = null, dirty = true;
+const show = {labels: true, doors: true, glass: true, furniture: true, shadows: true};
+const floorCut = s => s.elevation + Math.min(1.6, s.wall_height);
+let cut = floorCut(S[0]), selected = -1;
+
+const camKey = 'floorplan-cam:' + M.name;
+if (M.keep_camera) {
+  try { const saved = JSON.parse(sessionStorage.getItem(camKey)); if (saved) { Object.assign(cv, saved.cv); cut = Math.min(saved.cut, H); touched = true; } } catch (e) {}
+}
+function place() {
+  if (M.keep_camera) try { sessionStorage.setItem(camKey, JSON.stringify({cv, cut})); } catch (e) {}
+  const a = cv.az * Math.PI / 180, e = cv.el * Math.PI / 180;
+  cam.position.set(cv.tx + cv.dist * Math.cos(e) * Math.cos(a), cv.ty + cv.dist * Math.sin(e), cv.tz - cv.dist * Math.cos(e) * Math.sin(a));
+  cam.up.set(0, 1, 0);
+  cam.lookAt(cv.tx, cv.ty, cv.tz);
+}
+function go(to) {
+  const from = {...cv};
+  let d = ((to.az ?? cv.az) - cv.az) % 360;
+  if (d > 180) d -= 360; if (d < -180) d += 360;
+  const end = {...cv, ...to, az: cv.az + d};
+  if (reduce) { Object.assign(cv, end); dirty = true; return; }
+  anim = {from, end, t0: performance.now()};
+}
+const VIEWS = [['3D', -50, 48], ['Top', -90, 89.9], ['South', -90, 10], ['East', 0, 10], ['North', 90, 10], ['West', 180, 10]];
+$('views').innerHTML = VIEWS.map(([n], i) => `<button data-v="${i}" aria-pressed="${i === 0}">${n}</button>`).join('');
+$('views').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const [, az, el] = VIEWS[+b.dataset.v];
+  for (const x of $('views').children) x.setAttribute('aria-pressed', x === b);
+  touched = false;
+  go({az, el, dist: fit(), tx: center.x, ty: aim(), tz: center.z});
+});
+
+const FURN = ['furniture', 'upholstery', 'fixture', 'plant'];
+const TOG = [['labels', 'Labels'], ['doors', 'Doors'], ['glass', 'Glass'], ['furniture', 'Furniture'], ['shadows', 'Shadows']].filter(([k]) => k !== 'furniture' || FURN.some(f => kinds[f]));
+$('toggles').innerHTML = TOG.map(([k, n]) => `<button data-k="${k}" aria-pressed="true">${n}</button>`).join('');
+$('toggles').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const k = b.dataset.k; show[k] = !show[k];
+  b.setAttribute('aria-pressed', show[k]);
+  for (const m of kinds.door || []) m.visible = show.doors;
+  for (const m of kinds.glass || []) m.visible = show.glass;
+  for (const f of FURN) for (const m of kinds[f] || []) m.visible = show.furniture;
+  sun.castShadow = show.shadows; ground.visible = show.shadows;
+  dirty = true;
+});
+
+const cutEl = $('cut');
+cutEl.max = H; cutEl.value = cut;
+// the storey a cut height is in: the highest one whose floor is below it
+const storeyAt = v => S.reduce((best, s) => s.elevation < v ? s : best, S[0]);
+let shown = S[0].index;
+function setCut(v) {
+  cut = v; clip.constant = v + 0.0005;
+  const full = v >= H - 0.001, here = storeyAt(v);
+  shown = here.index;
+  $('cutv').textContent = full ? '· full height' : multi ? `· ${here.name}, ${(v - here.elevation).toFixed(2)} m` : `· ${v.toFixed(2)} m`;
+  for (const c of caps) {
+    const k = v - c.s.elevation, inside = k > 0 && k < c.s.wall_height - 0.001;
+    c.cut.visible = inside && k < M.door_height;
+    c.solid.visible = inside && k >= M.door_height;
+    c.cut.position.y = c.solid.position.y = v - c.s.elevation;
+  }
+  // a stair is whole when its floor is showing, and gone when the cut is below that floor
+  for (const st of stairs) { const on = v > st.g.y0 + 0.001; st.mesh.visible = on; if (on && !st.built) { buildStair(st, Infinity); st.built = true; } }
+  for (const m of kinds.rail || []) { const s = S.find(x => x.index === m.userData.storey); m.visible = v > s.elevation + 0.001; }
+  for (const m of kinds.wall_cut || []) { const s = S.find(x => x.index === m.userData.storey); m.visible = v >= s.elevation + s.wall_height - 0.001; }
+  for (const b of $('floors').children) b.setAttribute('aria-pressed', b.dataset.f === (full ? 'all' : String(here.index)) && (full || Math.abs(v - floorCut(here)) < 0.03));
+  dirty = true;
+}
+cutEl.addEventListener('input', () => setCut(+cutEl.value));
+setCut(cut);
+if (multi) {
+  $('floorset').hidden = false;
+  $('floors').innerHTML = S.map(s => `<button data-f="${s.index}">${esc(s.name)}</button>`).join('') + '<button data-f="all">Whole house</button>';
+  setCut(cut);
+}
+function toFloor(f) {
+  const v = f === 'all' ? H : floorCut(S.find(s => s.index === +f));
+  cutEl.value = v; setCut(v);
+  if (!touched) go({ty: aim()});
+}
+$('floors').addEventListener('click', e => { const b = e.target.closest('button'); if (b) toFloor(b.dataset.f); });
+
+function focusRoom(i) {
+  selected = i;
+  for (const b of $('rooms').querySelectorAll('button')) b.setAttribute('aria-pressed', +b.dataset.i === i);
+  for (const [name, m] of Object.entries(floors)) m.material.emissive.set(name === M.rooms[i].name ? 0x3a1206 : 0x000000);
+  tags.forEach((t, j) => t.d.classList.toggle('on', j === i));
+  const r = M.rooms[i];
+  if (r.storey !== shown || cut >= H - 0.001) toFloor(String(r.storey));
+  touched = true;
+  go({tx: r.x, ty: r.y + 0.3, tz: r.z, dist: Math.max(r.size * 2.6, fit(0.45))});
+}
+$('rooms').addEventListener('click', e => { const b = e.target.closest('button'); if (b) focusRoom(+b.dataset.i); });
+
+// --- pointer controls ----------------------------------------------------------------
+const ptrs = new Map();
+let mode = null, pinch = 0;
+const gap = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  mode = ptrs.size === 2 ? 'pinch' : (e.button === 2 || e.shiftKey ? 'pan' : 'rot');
+  if (mode === 'pinch') pinch = gap();
+  anim = null; touched = true;
+});
+canvas.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (mode === 'rot') {
+    cv.az -= dx * 0.35; cv.el = Math.min(89.9, Math.max(3, cv.el + dy * 0.3));
+  } else if (mode === 'pan') {
+    // ground-plane pan: right = (-sin a, -cos a), forward = (-cos a, sin a) in three's x/z
+    const s = cv.dist * 0.0016, a = cv.az * Math.PI / 180;
+    cv.tx += (dx * Math.sin(a) - dy * Math.cos(a)) * s;
+    cv.tz += (dx * Math.cos(a) + dy * Math.sin(a)) * s;
+  } else if (mode === 'pinch' && ptrs.size === 2) {
+    const g = gap(); cv.dist = Math.min(radius * 8, Math.max(radius * 0.25, cv.dist * pinch / g)); pinch = g;
+  }
+  dirty = true;
+});
+const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2 && mode === 'pinch') mode = 'rot'; };
+canvas.addEventListener('pointerup', up);
+canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('wheel', e => { e.preventDefault(); anim = null; touched = true; cv.dist = Math.min(radius * 8, Math.max(radius * 0.25, cv.dist * Math.exp(e.deltaY * 0.0012))); dirty = true; }, {passive: false});
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+canvas.addEventListener('dblclick', e => {
+  const b = canvas.getBoundingClientRect();
+  ndc.set((e.clientX - b.left) / b.width * 2 - 1, -(e.clientY - b.top) / b.height * 2 + 1);
+  ray.setFromCamera(ndc, cam);
+  const hit = ray.intersectObjects(Object.values(floors))[0];
+  if (hit) focusRoom(M.rooms.findIndex(r => r.name === hit.object.userData.room));
+});
+
+// --- theme, size, loop ---------------------------------------------------------------
+function theme() { scene.background = new THREE.Color(getComputedStyle(stage).backgroundColor); dirty = true; }
+new MutationObserver(theme).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
+theme();
+const sizer = new ResizeObserver(() => {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false); cam.aspect = w / Math.max(h, 1); cam.updateProjectionMatrix();
+  if (!touched && !anim) cv.dist = fit();
+  dirty = true;
+});
+sizer.observe(stage);
+
+const v = new THREE.Vector3(), walls = kinds.wall || [];
+function labels() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  for (const t of tags) {
+    v.copy(t.p).project(cam);
+    if (!show.labels || v.z > 1 || t.r.storey !== shown) { t.d.style.display = 'none'; continue; }
+    t.d.style.display = '';
+    t.d.style.transform = `translate(${(v.x + 1) / 2 * w}px,${(1 - v.y) / 2 * h}px) translate(-50%,-50%)`;
+    const d = cam.position.distanceTo(t.p);
+    ray.set(cam.position, t.p.clone().sub(cam.position).normalize());
+    ray.far = d - 0.05;
+    const block = ray.intersectObjects(walls).find(x => x.point.y <= cut);
+    t.d.style.opacity = block ? 0.22 : 1;
+  }
+  ray.far = Infinity;
+}
+function frame(now) {
+  if (anim) {
+    const k = Math.min(1, (now - anim.t0) / 550), s = k * k * (3 - 2 * k);
+    for (const key of Object.keys(anim.end)) cv[key] = anim.from[key] + (anim.end[key] - anim.from[key]) * s;
+    if (k >= 1) anim = null;
+    dirty = true;
+  }
+  // a hidden page (the app's Files tab) has no size; drawing then fails, so wait until it is shown
+  if (dirty && renderer.domElement.clientWidth > 0 && renderer.domElement.clientHeight > 0) { place(); renderer.render(scene, cam); labels(); dirty = false; }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

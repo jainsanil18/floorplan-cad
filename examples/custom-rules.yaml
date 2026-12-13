@@ -1,0 +1,23 @@
+# Example of your own standard. Only the keys you change are needed;
+# everything else comes from floorplan/rules/default.yaml.
+
+layers:
+  walls:  { name: STUDIO-WALLS, color: [20, 40, 90], lineweight: 0.70 }
+  labels: { name: STUDIO-ROOM-TAGS, color: 1 }
+
+wall_fill: { color: [20, 40, 90] }
+
+labels:
+  format: "{NAME}\n{AREA_SQFT:.0f} sq ft"
+
+room_types:
+  bedroom: { fill: [255, 200, 220], min_area_m2: 12.0 }   # stricter than the default 9.5
+  kitchen: { fill: [255, 160, 90] }
+
+adjacency:
+  no_door_between:
+    - [bathroom, kitchen]
+    - [toilet, kitchen]
+    - [bathroom, dining]
+    - [toilet, dining]
+    - [store, bedroom]       # this studio wants dressing rooms off the passage, not the bedroom

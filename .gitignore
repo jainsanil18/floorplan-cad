@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+output/
+dist/
+build/
+dist-win/
+
+# local junk and big build output
+.DS_Store
+core
+.ruff_cache/
+dist-app/
+dist-win-app/
+packaging/wine/requirements-win.txt

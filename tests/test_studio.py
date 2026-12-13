@@ -1,0 +1,262 @@
+"""Materials, the user's rules layer, finishes in the 3D model, and the Studio's web API."""
+
+import asyncio
+import base64
+import io
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+from PIL import Image
+
+from floorplan import materials as M
+from floorplan.model import Plan
+from floorplan.model3d import build_model3d
+from floorplan.render3d import export_glb
+from floorplan.rules import defaults, load_rules, reset_rule, set_rule, user_overrides
+from floorplan.viewer import model_json
+
+ROOT = Path(__file__).resolve().parents[1]
+HOUSE = ROOT / "examples" / "two-storey-house.json"
+
+
+def test_every_builtin_material_renders_and_tiles():
+    R = load_rules()
+    assert len(M.library(R)) >= 20
+    for mid in M.library(R):
+        r, g, b, a = M.rgba(R, mid)
+        assert 0 < a <= 255
+        img = M.image_bytes(R, mid)
+        if img:
+            px = np.asarray(Image.open(io.BytesIO(img[0])).convert("RGB"), float)
+            assert px.shape == (M.PX, M.PX, 3)
+            # seamless: the jump across the wrap is no bigger than across any other column
+            wrap = np.abs(px[:, 0] - px[:, -1]).mean()
+            inner = np.abs(np.diff(px, axis=1)).mean(axis=(0, 2))
+            assert wrap <= np.percentile(inner, 99) + 6, mid
+    assert M.rgba(R, "clear_glass")[3] < 255
+
+
+def test_box_uv_shows_textures_at_real_size():
+    floor = trimesh.creation.box((1200, 1200, 10))
+    uv = M.box_uv(floor.triangles, 1200)
+    assert uv.max(axis=0) - uv.min(axis=0) == pytest.approx([1, 1])
+
+
+def test_user_rules_layer(studio, tmp_path):
+    assert set_rule("walls.exterior_mm", 300)["old"] == 230
+    assert load_rules()["walls"]["exterior_mm"] == 300
+    assert load_rules(user=False)["walls"]["exterior_mm"] == 230
+    # a plan's own rules file still wins over the user's layer
+    f = tmp_path / "plan-rules.yaml"
+    f.write_text("walls: {exterior_mm: 250}\n", encoding="utf-8")
+    assert load_rules(f)["walls"]["exterior_mm"] == 250
+    # new room types are allowed, unknown keys and wrong kinds are not
+    set_rule("room_types.pooja", {"fill": [250, 220, 150], "min_area_m2": 2})
+    assert load_rules()["room_types"]["pooja"]["min_area_m2"] == 2
+    with pytest.raises(KeyError):
+        set_rule("walls.exterior_thickness", 200)
+    with pytest.raises(ValueError):
+        set_rule("walls.exterior_mm", "thick")
+    with pytest.raises(ValueError):
+        set_rule("walls.exterior_mm", -5)
+    with pytest.raises(ValueError):
+        set_rule("walls", 200)
+    assert reset_rule("walls.exterior_mm")["reset"]
+    assert "walls" not in user_overrides()
+    assert load_rules()["walls"]["exterior_mm"] == 230
+
+
+def test_finishes_reach_the_3d_model_and_fall_back(studio):
+    from floorplan.studio import add_material, set_finish
+
+    plan = Plan.load(HOUSE)
+    parts = build_model3d(plan, load_rules()).parts
+    assert {p.material for p in parts if p.kind == "wall"} == {"plaster"}
+    assert {p.material for p in parts if p.kind == "floor"} == {None}  # room colours by default
+
+    set_finish("floors", "oak_planks")
+    set_finish("floors", "anti_skid_tiles", "bathroom")
+    mid = add_material("Grey slate", pattern="tiles", colors=["#5f6b73", "#2f363b"], size_mm=800, use_for="doors")
+    R = load_rules()
+    parts = build_model3d(plan, R).parts
+    fl = {p.room: p.material for p in parts if p.kind == "floor"}
+    assert fl["Bath 1"] == "anti_skid_tiles" and fl["Living"] == "oak_planks"
+    assert {p.material for p in parts if p.kind == "door"} == {mid}
+    with pytest.raises(ValueError):
+        set_finish("doors", "oak_planks", "bathroom")  # only floors differ by room type
+    with pytest.raises(KeyError):
+        set_finish("walls", "no_such_material")
+    # a finish naming a material that has gone falls back to the plain colour instead of failing
+    reset_rule(f"materials.{mid}")
+    parts = build_model3d(plan, load_rules()).parts
+    assert {p.material for p in parts if p.kind == "door"} == {None}
+
+
+def test_image_materials_and_bad_input(studio, tmp_path):
+    from floorplan.studio import add_material
+
+    photo = tmp_path / "tile.png"
+    Image.new("RGB", (1600, 900), "#808a94").save(photo)
+    mid = add_material("Tile photo", image=str(photo), size_mm=600, use_for="floors", room_type="kitchen")
+    saved = studio / "textures" / f"{mid}.jpg"
+    assert saved.exists() and max(Image.open(saved).size) == 1024  # shrunk to at most 1024 px
+    assert load_rules()["finishes"]["floors"]["kitchen"] == mid
+    assert M.base_color(load_rules(), mid) == pytest.approx((128, 138, 148), abs=3)
+    for kw in ({"pattern": "zigzag", "colors": ["#ffffff"]}, {"pattern": "tiles"}, {"image": b"not an image"},
+               {"pattern": "tiles", "colors": ["#fff"], "size_mm": 1}, {"pattern": "solid", "colors": ["#ffffff"], "opacity": 0}):
+        with pytest.raises(ValueError):
+            add_material("Bad", **kw)
+    assert add_material("Tile photo", pattern="solid", colors=["#ffffff"]) == "tile_photo_2"  # names never clash
+
+
+def test_viewer_and_glb_carry_textures(studio, tmp_path):
+    from floorplan.studio import set_finish
+
+    set_finish("floors", "oak_planks")
+    R, plan = load_rules(), Plan.load(HOUSE)
+    data = model_json(plan, R)
+    assert data["materials"]["oak_planks"]["map"].startswith("data:image/jpeg;base64,")
+    assert data["materials"]["oak_planks"]["size"] == 1.2
+    assert data["finishes"]["floors"]["default"] == "oak_planks"
+    floor = next(p for p in data["parts"] if p["kind"] == "floor")
+    assert floor["rtype"] and len(floor["fallback"]) == 4
+    out = export_glb(build_model3d(plan, R), tmp_path / "h.glb", R)
+    scene = trimesh.load(out)
+    textured = [g for g in scene.geometry.values() if getattr(g.visual, "uv", None) is not None]
+    assert textured and any(g.visual.material.name == "oak_planks" for g in textured)
+
+
+def _call(url, body=None, host=None):
+    req = urllib.request.Request(url, json.dumps(body).encode() if body is not None else None,
+                                 {"Content-Type": "application/json", **({"Host": host} if host else {})})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.status, r.read()
+
+
+def test_studio_web_api(studio):
+    from floorplan.studio import _running, start
+
+    url = start(str(HOUSE), open_browser=False)
+    try:
+        assert b"Floorplan CAD" in _call(url)[1]
+        state = json.loads(_call(url + "api/state")[1])
+        assert state["plan"]["name"] == "Two Storey House" and "oak_planks" in state["materials"]
+        assert "materials" not in state["rules"] and state["rules"]["walls"]["exterior_mm"] == 230
+        viewer = _call(url + "viewer")[1].decode()
+        assert '"keep_camera":true' in viewer and "/api/texture/plaster" in viewer
+        assert _call(url + "api/texture/oak_planks")[1][:2] == b"\xff\xd8"  # a JPEG
+        d = json.loads(_call(url + "api/finish", {"slot": "walls", "material": "exposed_brick"})[1])
+        assert d["state"]["finishes"]["walls"] == "exposed_brick" and d["look"]["materials"]["exposed_brick"]["map"]
+        d = json.loads(_call(url + "api/rule", {"key": "walls.exterior_mm", "value": 300})[1])
+        assert d["state"]["rules"]["walls"]["exterior_mm"] == 300 and "walls.exterior_mm" in d["state"]["changed"]
+        img = io.BytesIO()
+        Image.new("RGB", (64, 64), "#336699").save(img, "PNG")
+        d = json.loads(_call(url + "api/material", {"name": "Blue", "size_mm": 500, "image": "data:image/png;base64,"
+                                                    + base64.b64encode(img.getvalue()).decode()})[1])
+        assert d["created"] == "blue" and not d["state"]["materials"]["blue"]["builtin"]
+        _call(url + "api/material/delete", {"id": "blue"})
+        assert not (studio / "textures" / "blue.jpg").exists()
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _call(url + "api/material/delete", {"id": "plaster"})
+        assert e.value.code == 400 and "built-in" in json.load(e.value)["error"]
+        with pytest.raises(urllib.error.HTTPError) as e:  # another website pointing a hostname at 127.0.0.1
+            _call(url + "api/state", host="attacker.example")
+        assert e.value.code == 403
+    finally:
+        _running.pop("httpd").shutdown()
+        _running.clear()
+
+
+def test_claude_tools_for_rules_and_materials(studio):
+    from floorplan import server
+
+    names = {t.name for t in asyncio.run(server.mcp.list_tools())}
+    assert {"set_rule", "reset_rule", "list_materials", "set_finish", "add_material", "open_studio"} <= names
+    server.S.open_plan(str(HOUSE))
+    out = json.loads(server.set_rule("room_types.bedroom.min_area_m2", 30))
+    assert out["plan_check"]["error_count"] > 0  # the open plan is re-checked against the new rule
+    assert server.S.rules["room_types"]["bedroom"]["min_area_m2"] == 30
+    json.loads(server.add_material("Herringbone grey", pattern="planks", colors=["#8d8a84", "#b5b1a9"], size_mm=900,
+                                   use_for="floors", room_type="bedroom"))
+    lib = json.loads(server.list_materials())
+    assert lib["finishes"]["floors"]["bedroom"] == "herringbone_grey"
+    json.loads(server.reset_rule("room_types.bedroom"))
+    assert server.S.rules["room_types"]["bedroom"]["min_area_m2"] == defaults()["room_types"]["bedroom"]["min_area_m2"]
+
+
+# ---- importing drawings whose walls are lines -------------------------------------------------------
+
+def test_wall_line_drawing_imports_rooms_doors_windows(tmp_path):
+    from tests.wall_dxf import make
+    from floorplan.importer import drawing_picture, import_dxf
+    from floorplan.validate import validate
+    from floorplan.wallplan import parse_size
+
+    assert parse_size("20'-41/2\"X13'-0\"") == pytest.approx((20.375 * 304.8, 13 * 304.8))
+    assert parse_size("9'-101/2\"X13'-0\"")[0] == pytest.approx(9.875 * 304.8)
+    assert parse_size("3.39 x 3.77") == pytest.approx((3390, 3770))
+    assert parse_size("3390X3770") == pytest.approx((3390, 3770))
+    assert parse_size("LIVING") is None
+
+    R = load_rules(user=False)
+    dxf = make(tmp_path / "walls.dxf")
+    plan, rep = import_dxf(dxf, R)  # auto must pick the wall reading: no room here is a closed shape
+    assert rep["method"].startswith("walls")
+    rooms = {r.name: r for r in plan.rooms}
+    assert {"Living", "Dining", "Kitchen", "Bedroom", "Toilet", "Staircase"} <= set(rooms)
+    assert "Ground Floor Plan" not in rooms  # the title sits outside the building
+    corridor = [r for r in plan.rooms if r.type == "corridor"]
+    assert len(corridor) == 1 and corridor[0].w == pytest.approx(9000, abs=60)
+    # rooms land on the wall centre lines of the made-up plan
+    assert (rooms["Living"].x, rooms["Living"].w, rooms["Living"].h) == pytest.approx((1000, 3500, 4000), abs=60)
+    assert (rooms["Dining"].w, rooms["Kitchen"].w, rooms["Bedroom"].w) == pytest.approx((2500, 3000, 4500), abs=60)
+    assert all(c["matches"] for c in rep["size_check"]) and len(rep["size_check"]) == 4
+    assert rooms["Staircase"].type == "staircase" and rooms["Toilet"].type == "toilet"
+
+    def joins(a, b):
+        return next((d for d in plan.doors if {d.room_a, d.room_b} == {a, b}), None)
+
+    c = corridor[0].name
+    assert joins("Dining", "Kitchen").kind == "door" and joins("Dining", "Kitchen").width == pytest.approx(900, abs=30)
+    assert joins("Bedroom", c).kind == "door" and joins("Toilet", c).width == pytest.approx(750, abs=30)
+    assert joins("Living", "Dining").kind == "opening"  # open plan: no wall between them
+    assert joins("Living", c).kind == "opening" and joins("Staircase", c).kind == "opening"
+    entrance = joins(c, "outside")
+    assert entrance.kind == "door" and entrance.side == "W"  # a mirrored door block still counts
+    assert {(w.room, w.side) for w in plan.windows} == {("Living", "S"), ("Bedroom", "N"), ("Kitchen", "E")}
+    assert {w.room: w.width for w in plan.windows}["Living"] == pytest.approx(2000, abs=60)
+    assert rep["rooms_with_no_way_in"] == []
+    errors = [i for i in validate(plan, R) if i.severity == "error" and i.rule in ("overlap", "reachable", "placement", "jamb")]
+    assert errors == []
+    png = drawing_picture(dxf, tmp_path / "drawing.png", plan, rep)
+    assert Image.open(png).size[0] > 400
+
+
+def test_outline_drawings_still_use_outlines(tmp_path):
+    from floorplan.importer import import_dxf
+    from floorplan.session import PlanSession
+
+    s = PlanSession(workdir=tmp_path)
+    s.new_plan("Outlines")
+    s.add_room("Living", "living", 0, 0, 4000, 4000)
+    s.add_room("Kitchen", "kitchen", 4000, 0, 3000, 4000)
+    s.add_door("Living", "outside", side="S")
+    s.add_door("Living", "Kitchen")
+    out = tmp_path / "ours.dxf"
+    s.export(str(out), force=True)
+    plan, rep = import_dxf(out, load_rules(user=False))
+    assert {r.name for r in plan.rooms} == {"Living", "Kitchen"}
+
+
+def test_import_tool_returns_a_picture(studio, tmp_path):
+    from tests.wall_dxf import make
+    from floorplan import server
+
+    out = server.import_dxf(str(make(tmp_path / "w.dxf")))
+    assert len(out) == 2 and isinstance(out[0], server.Image)
+    assert json.loads(out[1])["drawing_picture"].endswith("-drawing.png")

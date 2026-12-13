@@ -1,0 +1,438 @@
+# floorplan-cad
+
+A floor plan engine that Claude drives one tool call at a time. It checks every plan
+against your own rules file and writes AutoCAD-compatible **DXF** files (and **DWG**, if
+the free ODA File Converter is installed).
+
+![example](examples/two-bed-flat.png)
+
+## How it works
+
+```
+You: "2-bed flat, entrance on the south, kitchen next to dining"
+  │
+Claude ──MCP tool calls──▶ floorplan-mcp
+  ▲                          ├─ plan model     rooms, doors, windows (JSON, autosaved)
+  │                          ├─ rules engine   your YAML: sizes, light, adjacency, layers, colours
+  └── rule errors + PNG ─────┤
+                             └─ DXF/DWG export ──▶ AutoCAD, BricsCAD, LibreCAD, Revit ...
+```
+
+* **Rooms** are rectangles on wall centrelines (mm, origin bottom-left, x east, y north).
+  Walls are never drawn by hand. A shared edge becomes an interior wall and an outside edge
+  becomes an exterior wall, each with the thickness from the rules.
+* **Style rules** (layers, colours, lineweights, label text, fonts, dimension style) are
+  applied automatically.
+* **Design rules** (minimum areas and widths, window-to-floor ratio, door widths, jamb clearance,
+  forbidden door adjacencies, every room reachable from the entrance, fits inside the plot) are
+  checked. `export` refuses while any are broken unless forced.
+* `preview` renders the DXF itself to PNG, so the image Claude sees is what AutoCAD will show.
+
+## Tools Claude gets
+
+`get_rules` · `new_plan` · `open_plan` · `import_dxf` · `save_plan` · `get_plan` · `add_storey` · `add_room` · `add_stair` ·
+`update_room` · `remove_room` · `add_door` · `add_window` · `add_furniture` · `update_furniture` · `update_item` ·
+`remove_item` · `validate` · `preview` ·
+`export` · `preview_3d` · `export_3d` · `open_3d` · `open_studio` · `list_files` · `view_file` · `set_rule` ·
+`reset_rule` · `list_materials` · `set_finish` · `add_material`
+
+`list_files` and `view_file` let Claude go through your plans folder the way the app does: "what did we
+make yesterday?", "show me that DXF", "how many walls are in the IFC?". `view_file` answers with a
+picture of the file and what it holds.
+
+## Ready-made prompts
+
+In Claude Desktop, click **+** in the chat box, then **Floorplan CAD**, and pick one. Each asks a
+question or two, then gives Claude the full set of steps:
+
+| Prompt | Asks for | What Claude does |
+|---|---|---|
+| **Make a floor plan** | the brief; plot size and storeys (optional) | draws a rule-checked plan with furniture, saves it, shows it in 2D and 3D |
+| **Import a CAD drawing** | the DXF's name (optional) | imports it, checks what it found against the drawing, fixes slips, makes the 3D files |
+| **Go through my files** | anything to look for (optional) | lists the plans folder and sums up each plan and its problems, changing nothing |
+| **Make it 3D** | the plan; materials (optional) | sets materials, previews, writes the viewer, GLB and IFC |
+| **Check a plan** | the plan (optional) | explains each rule problem and the smallest fix, without changing the plan |
+
+They come with the extension; there's nothing extra to install.
+
+## From a 2D plan to 3D
+
+You can start from a plan you already have.
+
+* **An AutoCAD drawing (DXF):** ask Claude to import it, or use `import_dxf` yourself. It reads
+  two kinds of drawing, tries both, and keeps the one that finds more of the labelled rooms:
+  * **Walls drawn as lines, rooms only labelled** (how most architects draw):
+    * **Walls:** parallel lines 75–400 mm apart become walls, and a thin hatch counts too.
+    * **Rooms:** each room is found from its label, out to the walls around it. If the label gives
+      a size, such as `MAIN KITCHEN 15'-3"X13'-0"` or `3.0 x 4.2`, that size decides where an
+      open-plan area ends, for example a dining area open to a passage.
+    * **Doors and openings:** a door block with a swing arc in a wall gap becomes a door, mirrored
+      blocks included. Other gaps become openings, and so do rooms with no wall between them.
+    * **Windows:** lines on a window layer that sit in an outside wall.
+    * **Stairs:** the outline on a stair layer becomes the staircase room, and its treads become the
+      stair itself: straight, L or U, which way it goes up (an `UP` note settles it), which way it
+      turns, its width and tread, where the first step is and how many risers the first flight has.
+      It's built in 3D straight away, climbing to the rules' floor height even if the floor above
+      isn't drawn yet (that's a warning, not an error).
+    * **Leftovers:** floor that no label claims becomes a passage or lobby.
+    * **Furniture and fixtures:** blocks that aren't doors (a `BED`, a WC) and linework on furniture
+      layers come in as pieces, each in the room that holds most of it, keeping the drawing's own lines.
+      A counter or a run of shelves drawn only as its front line is closed off by the walls behind it.
+      The kind (bed, sofa, dining table, chair, wardrobe, counter, WC, basin, bathtub…) is guessed from
+      the block name, the size and the room; chairs turn to face their table. The report counts
+      each kind, and Claude fixes a wrong guess with `update_furniture`.
+    * **Checking it:** the report lists each room's found size against its label's, and any rooms
+      with no way in. Claude also gets a picture of the original drawing with the rooms it found
+      outlined in red, to compare.
+  * **Rooms drawn as closed outlines** (polylines or hatches, rectangles or right-angled shapes),
+    with the room names written inside them:
+    * It skips sheet borders and building outlines, and says what it skipped. Furniture comes in
+      as above (single-storey drawings).
+    * An L-shaped room becomes two parts joined by an opening.
+    * Floors kept in separate blocks become separate storeys.
+    * Doors, windows and stairs aren't read from these: Claude adds them from the drawing.
+  * **Units and walls:** it works out the units, and moves rooms drawn to the inside faces of the
+    walls onto the wall centre lines the engine uses.
+  * **DWG:** save it as DXF first (in AutoCAD, Save As › DXF).
+* **A picture or PDF of a plan:** share it in the chat. Claude reads the room names and
+  dimensions off it and builds the plan with the same tools. If no dimensions are written on it,
+  Claude asks you for one real length to scale from.
+
+Then `open_3d` opens the interactive model in your browser. `export_3d` writes glTF for Blender,
+or IFC for Revit and ArchiCAD.
+
+Without Claude, `FloorplanCAD import plan.dxf --view` does the same: it imports the drawing and
+opens the 3D viewer.
+
+## Furniture
+
+`add_furniture(room, kind, against="N")` stands a piece with its back to that wall, facing into the
+room; `position` 0..1 slides it along the wall. Or give `x`, `y`: its centre in mm from the room's
+inside south-west corner. Kinds: bed, single bed, sofa, armchair, coffee table, dining table, table,
+chair, desk, wardrobe, TV unit, storage, kitchen counter, fridge, washing machine, WC, basin, shower,
+bathtub, plant. Each has a usual size and height; `width`, `depth` and `height` change them.
+
+* **2D and DXF:** thin grey lines on layer `A-FURN`: a plan symbol for each kind, or the original
+  drawing's lines for imported pieces.
+* **3D:** beds with mattress and headboard, sofas with seat, back and arms, tables and chairs on legs,
+  WCs, counters and wardrobes at their real heights. A dollhouse cut trims them like the walls.
+  They use three Studio parts: Furniture (wood), Sofas and mattresses (fabric) and Fixtures
+  (ceramic). The viewer has a Furniture button to hide them.
+* **IFC:** `IfcFurniture`, `IfcSanitaryTerminal` (WC, basin, shower, bath) and `IfcElectricAppliance`.
+* **Checks:** `validate` warns when a piece stands in a door's swing or blocks an opening, or sticks
+  out through a wall. These are warnings, so they never stop an export.
+
+`update_furniture` moves, turns or resizes a piece; turning keeps an imported piece's own lines.
+`remove_item` deletes it, and renaming or removing a room takes its furniture along.
+
+## Storeys and stairs
+
+`add_storey` stacks a floor on top; `add_room(..., storey=1)` puts rooms on it, on the same x/y grid.
+A stair goes in a `staircase` room with `add_stair(room, direction, shape, side)`:
+
+* **Shapes:** `U` (two flights, half landing), `L` (quarter landing) or `straight`.
+* **Direction:** the way you walk up the first flight.
+* **Side:** which way a U or L stair turns, or which wall a straight stair runs along.
+* **Start** (optional): mm from the room's start edge to the first step. By default a full
+  landing is left there.
+* **First flight** (optional, U and L): risers in the first flight. By default the flights are
+  split evenly.
+
+The engine works out the steps from the floor-to-floor height and the `stairs` rules. The house
+in `examples/` has 3150 mm floor to floor, which gives 17 risers of 185 mm with 250 mm treads.
+`add_stair` tells Claude whether the stair fits and what clear size it needs. The landing you step
+onto at the top is on the floor above, so it's checked there, not counted in the stair room.
+
+The floor above gets a hole over the flights. Put a room over the whole staircase room (a landing)
+for the stair to arrive in.
+
+The `stairs` rules check:
+
+* **Each step:** riser height, tread depth, and the step formula (2 × riser + tread).
+* **Size:** stair width, and the number of risers in one flight.
+* **Fit:** the stair fits its room.
+* **Arrival:** you step off onto a floor, inside one room, not into a wall.
+* **Doors:** no door may open onto a flight or into a stairwell.
+* **Joining floors:** a door can't join two storeys, and the reachability check walks up the stair.
+
+The default limits are placeholders loosely based on India's NBC 2016; set your own local code's
+numbers in the rules file.
+
+![Two-storey house, both floors](examples/two-storey-house.png)
+
+The DXF puts each storey in its own block (`FLOOR-0-GROUND-FLOOR`, ...), laid side by side.
+
+* **Lower floor:** treads below the 1200 mm cut are solid, treads above it are dashed, with a
+  break line, a walking line and "UP".
+* **Upper floor:** the treads below the stairwell are drawn with "DN".
+
+In 3D the stairs are solid steps with handrails, balusters and newel posts, and a guard rail runs round
+the stairwell upstairs. In a dollhouse view the stair on the floor you are looking at is shown whole;
+only the walls are cut.
+
+* **IFC:** an `IfcStair` made of `IfcStairFlight`s, a landing slab and an `IfcRailing`, inside one
+  `IfcBuildingStorey` per floor at the right elevation. The slab above has `IfcOpeningElement` voids.
+* **Viewer:** a Floor picker (each floor, or the whole house) cuts through that floor and labels
+  its rooms.
+
+| Ground floor, cut at 1.4 m | First floor, cut at 1.4 m |
+|---|---|
+| ![](examples/two-storey-house-3d-ground.png) | ![](examples/two-storey-house-3d-first.png) |
+
+## 3D
+
+The same plan becomes a 3D model: walls with real door and window openings, sills and lintels,
+floors in each room type's colour, a slab, door leaves and glass. Heights and colours come from the
+`model3d` section of the rules.
+
+![3D preview](examples/two-bed-flat-3d.png)
+
+| Output | Opens in | How |
+|---|---|---|
+| Interactive viewer (`.html`) | Any browser, offline. Orbit, pan, zoom, cut height slider, top and elevation views, click a room to fly to it | `export_3d format=html` |
+| glTF (`.glb`) | Blender, Windows 3D Viewer, web viewers, phones | `export_3d format=glb` |
+| IFC4 (`.ifc`) | Revit, ArchiCAD, Bonsai/BlenderBIM, BIMvision. Real `IfcWall`/`IfcDoor`/`IfcWindow` in openings, `IfcSpace` with name and floor area | `export_3d format=ifc` |
+| Preview image (`.png`) | Anywhere; Claude uses it to check the model | `preview_3d` |
+
+The viewer is one HTML file with three.js (MIT, bundled in `floorplan/viewer/`) inlined, so it
+works without internet. `inline_engine=false` / `--cdn` makes a ~110 KB file that loads three.js
+from jsDelivr instead.
+
+## The app (the Studio): your files, rules and materials
+
+The app shows every file you and Claude made, and everything the engine follows. The program serves it
+from your own computer; nothing goes online. To open it:
+
+* open **Floorplan CAD**, the app (from the `.dmg` on a Mac, from `FloorplanCAD-0.3.1-Setup.exe` on Windows):
+  it opens in its own window,
+* double-click the command-line program (`FloorplanCAD.exe` or `FloorplanCAD`): it opens in your browser,
+* `FloorplanCAD studio [plan.json]` (in your browser), or
+* ask Claude to "open the app" (or "show me house.json in the app"), which opens it in your browser.
+
+The top bar shows whether Claude Desktop can use the program. If it can't yet, **Add to Claude Desktop**
+sets it up; then quit and reopen Claude Desktop. (Installing the `.mcpb` extension does the same.)
+
+It has three tabs:
+
+* **Files:**
+  * Everything in your plans folder (`Documents/Floorplans`), grouped by plan, newest first. Files
+    Claude saves show up within a few seconds.
+  * Each file has its own page:
+    * a **plan**: the drawing as AutoCAD will show it, the live 3D model, rooms with areas, and the rule
+      check;
+    * a **DXF**: the drawing rendered, with its units and layers;
+    * a **3D viewer** (`.html`): the viewer itself, or full screen;
+    * a **GLB or IFC**: what it holds, and the plan it was made from in 3D;
+    * a **picture**: the picture.
+  * Every page has Download and Show in folder. **Use in Materials and Rules** puts a plan in the other
+    two tabs' 3D view.
+
+* **Materials:**
+  * Pick what each part of the building is made of: walls, floors, door leaves, window glass, stairs,
+    railings and slab edges.
+  * Floors can differ by room, for example oak planks everywhere but anti-skid tiles in bathrooms.
+  * The library starts with 22 materials: plaster, brick, concrete, vitrified, anti-skid and terracotta
+    tiles, oak and walnut planks, marble, kota stone, granite, sandstone, teak, oak, laminate, three kinds
+    of glass, and steel. Each is drawn by code, so they tile seamlessly and cost nothing to ship.
+  * **Add your own:** upload a photo of a texture, such as a tile sample or a wood board, or make one from
+    a pattern (wood, planks, tiles, bricks, marble, speckle, brushed metal, noise, solid) in your own
+    colours. Say how big one repeat is in real life, and the 3D model shows it at that size.
+  * Clicking a material changes the 3D view straight away.
+* **Rules:**
+  * Every rule as a form: walls, heights, doors and windows, stairs, labels, drawing, CAD layers.
+  * Room types are an editable table with colours, minimum areas and widths, window ratios and door
+    widths, and you can add new room types.
+  * There is also a list of which rooms may not connect, and which rooms the entrance should open from.
+  * Changed values are marked, and ↺ puts each one back.
+  * **Download my rules** saves your changes as a file; **Load rules from a file** uses someone else's.
+    A loaded file is checked first (it must draw and check a plan) and your old rules are kept as
+    `rules.yaml.bak`. This is how a team shares one set of rules.
+
+Your changes are saved in `Floorplans/Studio/rules.yaml`, with uploaded images in
+`Floorplans/Studio/textures/`. Claude reads the same file, so whatever you set in the Studio, Claude
+follows on its next step. Claude can also do all of this for you: "use white marble for the floors and
+grey anti-skid tiles in the bathrooms", "make a herringbone-ish grey oak floor", "use the tile photo at
+C:\Users\me\Pictures\tile.jpg for the kitchen", or "bedrooms must be at least 11 m²".
+
+Textures appear in the interactive 3D viewer (`.html`) and in GLB files. The PNG previews use each
+material's average colour. IFC keeps plain colours.
+
+## Your own rules
+
+Copy only what you want to change from [floorplan/rules/default.yaml](floorplan/rules/default.yaml)
+into your own file. [examples/custom-rules.yaml](examples/custom-rules.yaml) changes wall colour,
+layer names, label format (sq ft), bedroom fill and minimum area, and adds a forbidden adjacency:
+
+![custom rules](examples/two-bed-flat-custom.png)
+
+Point the engine at it with `FLOORPLAN_RULES=path/to/rules.yaml`, or pass `rules_file` to `new_plan`.
+The order is: built-in defaults, then your Studio changes (`Floorplans/Studio/rules.yaml`), then a
+plan's own rules file.
+
+The default room minimums are placeholders loosely based on India's NBC 2016. Check them
+against the code that applies to your site.
+
+## The Mac app: FloorplanCAD.app
+
+`FloorplanCAD-0.3.1-mac.dmg` is the only thing to install on a Mac. Open the `.dmg` and drag
+**Floorplan CAD** into Applications.
+
+* **Opening it** opens one window with everything inside it: your files with a page for each, the
+  rules, the materials and live 3D. Nothing opens in a browser, and closing the window quits the app.
+* **Install in Claude Desktop** in the window's top bar installs the Claude extension,
+  which travels inside the app. Claude Desktop shows its own install box with the plans folder already
+  filled in; click Install. You don't need the separate `.mcpb` file.
+* **Updating:** install the new app over the old one. If Claude has an older extension, the window shows
+  **Update it to 0.3.1**; click it and confirm in Claude Desktop.
+* **One folder:** the app always uses the folder chosen for the Claude extension, so it lists everything
+  Claude makes. If you change that folder in Claude Desktop's settings, the app follows.
+* It has a Dock icon and the usual menus; ⌘Q quits. No Terminal window opens.
+* **Download** buttons save to your Downloads folder. A 3D viewer file's **Full screen** fills the window
+  (Esc to come back).
+* Claude does not need the app open: it starts its own copy from the extension.
+* **First time only:** the app is not signed with an Apple Developer ID, so macOS stops it. Right-click
+  the app → **Open** → **Open**. On macOS 15 and later, if there is no Open button: try to open it once,
+  then go to System Settings → Privacy & Security → **Open Anyway**.
+
+`FloorplanCAD-0.3.1-darwin.mcpb` is the same extension on its own, for people who only want it in Claude.
+
+## The Windows app: Floorplan CAD
+
+`FloorplanCAD-0.3.1-Setup.exe` is the only thing to install on Windows. It works just like the Mac app.
+[docs/Floorplan-CAD-Windows-guide.pdf](docs/Floorplan-CAD-Windows-guide.pdf) walks a Windows user through installing it,
+connecting Claude and working with both. Rebuild it with `uv run --with reportlab python scripts/make_windows_guide.py`.
+
+* **Installing:** run it and click through. It installs for you alone, so it needs no administrator rights.
+  It goes into `%LOCALAPPDATA%\Programs\Floorplan CAD`, with a Start menu entry and a desktop shortcut.
+* **Opening it** opens one window with everything inside it: files, rules, materials and live 3D.
+  * It uses Microsoft Edge WebView2, which Windows 10 and 11 already have.
+  * On a PC without it, the app opens in your browser instead and says why.
+* **Install in Claude Desktop** in the top bar installs the Claude extension carried inside the app.
+  Claude Desktop shows its install box with the plans folder filled in; click Install.
+* **Updating:** run the new Setup over the old one. Then click **Update it to 0.3.1** if the window shows it.
+* **Uninstalling:** Settings → Apps → Floorplan CAD. Your plans folder is left alone.
+* **First time only:** the installer isn't signed with a code-signing certificate, so SmartScreen may say
+  "Windows protected your PC". Click **More info** → **Run anyway**.
+
+## The Windows program: FloorplanCAD.exe
+
+This is the command-line program and the extension's own server, for people who don't want the app.
+It ships as one self-contained program. It needs no Python, and Claude Desktop starts it for you.
+
+| Do this | What happens |
+|---|---|
+| Double-click **`FloorplanCAD-0.3.1-win32.mcpb`** | Claude Desktop installs it as an extension and asks where to save plans |
+| *or* double-click **`FloorplanCAD.exe`** | Opens the app in your browser; **Add to Claude Desktop** there (or **1** in the window) adds it to Claude Desktop's config, saving plans in `Documents\Floorplans`; restart Claude Desktop |
+| `FloorplanCAD.exe mcp` | The MCP server itself, which is what Claude runs |
+| `FloorplanCAD.exe import plan.dxf --view` | Import a drawing and open it in 3D, no Claude needed |
+| `FloorplanCAD.exe export3d plan.json --ifc plan.ifc` | Any command-line tool (`--help` lists them) |
+
+For Claude Code, run `claude mcp add floorplan-cad -- "C:\path\to\FloorplanCAD.exe" mcp`.
+
+### Building it
+
+PyInstaller builds a program only for the system it runs on, so build the `.exe` on Windows.
+Either way also produces the `.mcpb` extension.
+
+* **On a Windows PC:** run `powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1`.
+  It installs uv if needed, builds `dist\FloorplanCAD.exe`, smoke-tests it, and packs the extension.
+* **On a Mac or Linux machine with Docker:** run `scripts/build_windows_docker.sh`.
+  * It runs Windows Python and PyInstaller under Wine, inside an x86-64 Debian container, and
+    writes `dist-win/FloorplanCAD.exe`.
+  * Everything comes from official sources: Debian's Wine, python.org's Windows Python and PyPI's
+    Windows packages.
+  * `scripts/test_windows_docker.sh` then runs the `.exe` under Wine: every export, then a full MCP session
+    driven from this machine.
+  * On Apple Silicon, Docker emulates x86 with Rosetta, which crashes on the overlapped I/O behind Windows'
+    default asyncio loop. The test therefore sets `FLOORPLAN_ASYNCIO=selector`, which you can also set to run the
+    `.exe` under Wine yourself. Real Windows never needs it.
+* **On GitHub:** push this folder to a GitHub repository, then run the **build** workflow from
+  the Actions tab, or push a tag like `v0.3.1`.
+  * It builds the Windows and macOS programs and runs the tests.
+  * It smoke-tests each program, including a full MCP session.
+  * Download the results from the run's artifacts.
+
+The Windows app and its installer come next, because the app carries `dist-win/FloorplanCAD-<version>-win32.mcpb`.
+`scripts/build_windows_app_docker.sh` makes `dist-win-app/FloorplanCAD/Floorplan CAD.exe` and
+`dist-win-app/FloorplanCAD-<version>-Setup.exe`. The installer is built with NSIS (`packaging/windows-installer.nsi`).
+On a Windows PC, run `set FLOORPLAN_WIN_APP=1` and then the same PyInstaller command into `dist-win-app`, then
+`makensis` on that script.
+
+On macOS, `uv run --group build pyinstaller packaging/floorplan-cad.spec` makes `dist/FloorplanCAD`
+(about 100 MB). `uv run python scripts/pack_mcpb.py dist/FloorplanCAD` wraps it as an extension.
+
+The Mac app is built from the same spec, after the extension, because the app carries
+`dist/FloorplanCAD-<version>-darwin.mcpb` inside it:
+
+```bash
+FLOORPLAN_MAC_APP=1 uv run --group build pyinstaller packaging/floorplan-cad.spec --noconfirm --distpath dist-app --workpath build/macapp
+```
+
+That makes `dist-app/FloorplanCAD.app`. To put it in a `.dmg`, copy it into an empty folder next to a
+link to `/Applications`, then run
+`hdiutil create -volname "Floorplan CAD" -srcfolder <folder> -format UDZO FloorplanCAD-0.3.1-mac.dmg`.
+To share it without the first-time warning, sign it with a Developer ID and notarize it
+(`codesign`, then `xcrun notarytool`); that needs a paid Apple Developer account.
+
+## Install from source
+
+Needs [uv](https://docs.astral.sh/uv/). It works the same on Windows, macOS and Linux.
+
+```
+uv sync
+uv run pytest
+```
+
+### Claude Code
+This folder already has `.mcp.json`. Open Claude Code here and the `floorplan` tools appear.
+
+### Claude Desktop from source (Windows)
+`uv run floorplan-cad install-claude` adds it for you. To do it by hand, add this to `%APPDATA%\Claude\claude_desktop_config.json` and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "floorplan": {
+      "command": "uv",
+      "args": ["--directory", "C:\\path\\to\\floorplan-cad", "run", "floorplan-mcp"],
+      "env": {
+        "FLOORPLAN_WORKDIR": "C:\\Users\\you\\Documents\\FloorPlans",
+        "FLOORPLAN_RULES": "C:\\path\\to\\your-rules.yaml"
+      }
+    }
+  }
+}
+```
+
+### DWG output
+Install the free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter).
+`export` with `format: "dwg"` then works. DXF needs nothing extra and AutoCAD opens it directly.
+
+## Command line (no Claude)
+
+```
+uv run floorplan validate examples/two-bed-flat.json
+uv run floorplan export examples/two-bed-flat.json -o plan.dxf --png plan.png
+uv run floorplan --rules my-rules.yaml export plan.json -o plan.dxf
+uv run floorplan export3d examples/two-bed-flat.json --html v.html --glb m.glb --ifc m.ifc --png m.png --cut 1400
+uv run floorplan rules            # print the rules in force
+```
+
+## Limits of this first version
+
+* Rooms are rectangles only; an L-shaped room is two rooms joined by an `opening`.
+* Stairs are rectangular-stepped U, L or straight with flat treads: no winders, spirals, nosings or
+  stringers, and the step solids run down to the floor (no open risers). A stair fills its room
+  from one end; it can't sit in a corner of a bigger room.
+* Every storey must sit within the same grid; there are no roofs, parapets or split levels.
+* Furniture is rectangular blocks and simple shapes, not detailed models; an imported piece with
+  an irregular outline (an L-shaped sofa) is one solid of that outline at the kind's height.
+* 3D doors are shown open at 90° (like the plan symbol); there are no frames or sills.
+* Dimensions are centreline grid chains on the south and west sides only.
+* Labels in very small rooms can overlap a door swing.
+* The IFC passes ifcopenshell's schema validation and its geometry builds, but has not been opened
+  in Revit or ArchiCAD yet.
+* Not yet opened in a real copy of AutoCAD. The DXF passes ezdxf's strict audit
+  (0 errors, 0 fixes); test it in AutoCAD before relying on it.
+* `examples/two-bed-flat-custom.dxf` was exported with `--force`: the custom rules flag
+  Bed 2 (11.9 m² < 12) and the dressing-room door on purpose.

@@ -1,0 +1,1 @@
+Built as the desktop app: opened with no arguments it shows its window.

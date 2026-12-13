@@ -1,0 +1,271 @@
+"""The plans folder as a library: grouping, a page and a picture per file, the app's file routes,
+rules shared as a file, and Claude's list_files / view_file tools."""
+
+import asyncio
+import json
+import shutil
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from floorplan import library as LIB
+from floorplan.model import Plan
+from floorplan.rules import defaults, load_rules
+
+from test_studio import _call
+
+ROOT = Path(__file__).resolve().parents[1]
+HOUSE = ROOT / "examples" / "two-storey-house.json"
+
+
+@pytest.fixture()
+def plans(tmp_path, monkeypatch, studio):
+    """A plans folder with a plan, its exports under the plan's name in a subfolder, a DXF and a stray file."""
+    from floorplan.export import build_dxf
+    from floorplan.model3d import build_model3d
+    from floorplan.render3d import export_glb
+
+    d = tmp_path / "plans"
+    (d / "out").mkdir(parents=True)
+    monkeypatch.setenv("FLOORPLAN_WORKDIR", str(d))
+    shutil.copy(HOUSE, d / "house.json")
+    plan, rules = Plan.load(HOUSE), load_rules()
+    build_dxf(plan, rules).saveas(d / "house.dxf")
+    export_glb(build_model3d(plan, rules), d / "out" / "two-storey-house.glb")
+    (d / "notes.txt").write_text("hello", encoding="utf-8")
+    (d / "Studio").mkdir()
+    (d / "Studio" / "rules.yaml").write_text("walls: {}\n", encoding="utf-8")
+    return d
+
+
+def test_files_are_grouped_by_plan(plans):
+    groups = {g["group"]: g for g in LIB.list_files()}
+    house = groups["house"]
+    assert house["plan"] == "Two Storey House"
+    # exports named after the plan (not the file) still join it; settings are left out
+    assert [f["path"] for f in house["files"]] == ["house.json", "house.dxf", "out/two-storey-house.glb"]
+    assert "notes" in groups and not any("Studio" in f["path"] for g in groups.values() for f in g["files"])
+    assert LIB.sibling_plan(plans / "out" / "two-storey-house.glb") == plans / "house.json"
+
+
+def test_paths_stay_in_the_plans_folder(plans):
+    assert LIB.resolve("two-storey-house.glb") == (plans / "out" / "two-storey-house.glb").resolve()  # a bare name
+    for bad in ("../outside.json", str(ROOT / "README.md")):
+        with pytest.raises(ValueError):
+            LIB.resolve(bad)
+    with pytest.raises(FileNotFoundError):
+        LIB.resolve("missing.json")
+
+
+def test_each_kind_of_file_is_described_and_pictured(plans):
+    d = LIB.describe(plans / "house.json")
+    assert d["kind"] == "plan" and d["name"] == "Two Storey House" and len(d["storeys"]) == 2 and d["stairs"] == 1
+    assert {"rooms", "carpet_area_m2", "errors", "warnings", "furniture"} <= set(d)
+    d = LIB.describe(plans / "house.dxf")
+    assert d["kind"] == "drawing" and d["units"] == "mm" and d["entities"] > 50 and "A-WALL" in d["layers"]
+    d = LIB.describe(plans / "out" / "two-storey-house.glb")
+    assert d["parts"] > 10 and d["made_from_plan"] == "house.json"
+    assert LIB.describe(plans / "notes.txt")["kind"] == "file"
+    for f in ("house.json", "house.dxf", "out/two-storey-house.glb"):
+        pic = LIB.picture(plans / f)
+        assert pic.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert LIB.picture(plans / "house.json", three_d=True) != LIB.picture(plans / "house.json")
+    assert LIB.picture(plans / "notes.txt") is None
+
+
+def test_app_file_routes_and_rules_file(plans, studio):
+    from floorplan.studio import _running, start
+
+    url = start(None, open_browser=False)
+    try:
+        files = json.loads(_call(url + "api/files")[1])
+        assert files["groups"][0]["files"] and files["folder"] == str(plans)
+        assert b"/api/file?path=" in _call(url + "file?path=house.json")[1]
+        assert json.loads(_call(url + "api/file?path=house.dxf")[1])["kind"] == "drawing"
+        assert _call(url + "api/file/picture?path=house.json")[1][:4] == b"\x89PNG"
+        assert b"Two Storey House" in _call(url + "viewer?plan=house.json")[1]
+        assert _call(url + "raw?path=notes.txt")[1] == b"hello"
+        for bad in ("raw?path=../../etc/passwd", "raw?path=Studio%2F..%2F..%2Fx"):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                _call(url + bad)
+            assert e.value.code in (400, 404)
+        state = json.loads(_call(url + "api/state")[1])
+        assert state["files"]["plans_folder"] == str(plans) and "connected" in state["claude"]
+        _call(url + "api/file/show", {"path": "house.json"})
+        assert json.loads(_call(url + "api/state")[1])["plan"]["name"] == "Two Storey House"
+        # rules shared as a file: load someone's changes; bad files are refused and change nothing
+        _call(url + "api/rule", {"key": "text.title_height_mm", "value": 7.5})
+        d = json.loads(_call(url + "api/rules/load", {"text": "walls:\n  exterior_mm: 300\n"})[1])
+        assert d["loaded"] == ["walls"] and d["state"]["rules"]["walls"]["exterior_mm"] == 300
+        assert b"exterior_mm: 300" in _call(url + "api/rules/download")[1]
+        for text in ("not: [valid", "nonsense_section: 1", "- a list"):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                _call(url + "api/rules/load", {"text": text})
+            assert e.value.code == 400
+        assert load_rules()["walls"]["exterior_mm"] == 300
+        assert "title_height_mm: 7.5" in (studio / "rules.yaml.bak").read_text()  # the old rules are kept
+        assert load_rules()["text"]["title_height_mm"] == defaults()["text"]["title_height_mm"]  # and replaced, not merged
+    finally:
+        _running.pop("httpd").shutdown()
+        _running.clear()
+    assert defaults()["walls"]["exterior_mm"] != 300
+
+
+def test_claude_connect_writes_its_config(plans, studio, tmp_path, monkeypatch):
+    from floorplan.studio import _running, claude_status, start
+
+    cfg = tmp_path / "claude" / "claude_desktop_config.json"
+    monkeypatch.setenv("FLOORPLAN_CLAUDE_CONFIG", str(cfg))
+    assert not claude_status()["connected"]
+    url = start(None, open_browser=False)
+    try:
+        d = json.loads(_call(url + "api/claude/connect", {})[1])
+        assert "Added Floorplan CAD" in d["message"] and d["state"]["claude"]["config"]
+        assert json.loads(cfg.read_text())["mcpServers"]["floorplan-cad"]["env"]["FLOORPLAN_WORKDIR"] == str(plans)
+    finally:
+        _running.pop("httpd").shutdown()
+        _running.clear()
+
+
+def test_claude_tools_go_through_the_files(plans):
+    from mcp.server.mcpserver import Image
+
+    from floorplan import server
+
+    names = {t.name for t in asyncio.run(server.mcp.list_tools())}
+    assert {"list_files", "view_file", "open_studio"} <= names
+    groups = json.loads(server.list_files())["groups"]
+    assert any(g["plan"] == "Two Storey House" for g in groups)
+    out = server.view_file("house.json")
+    assert isinstance(out[0], Image) and json.loads(out[1])["name"] == "Two Storey House"
+    out = server.view_file("two-storey-house.glb")
+    assert isinstance(out[0], Image) and json.loads(out[1])["made_from_plan"] == "house.json"
+    with pytest.raises(Exception):
+        server.view_file("../secret.json")
+    assert "?file=house.json" in json.loads(server.open_studio(file="house.json"))["studio"]
+    from floorplan.studio import _running
+
+    if _running.get("httpd"):
+        _running.pop("httpd").shutdown()
+        _running.clear()
+
+
+# ---- the app and the Claude extension share one folder; the app installs the extension ---------------
+
+def _fake_claude(tmp_path, monkeypatch, version="0.2.0", folder=None):
+    """A Claude Desktop settings folder with the extension installed (or not, when version is None)."""
+    from floorplan.paths import EXTENSION_ID
+
+    cdir = tmp_path / "Claude"
+    monkeypatch.setenv("FLOORPLAN_CLAUDE_CONFIG", str(cdir / "claude_desktop_config.json"))
+    if version:
+        (cdir / "Claude Extensions" / EXTENSION_ID).mkdir(parents=True)
+        (cdir / "Claude Extensions" / EXTENSION_ID / "manifest.json").write_text(json.dumps({"version": version}))
+        (cdir / "Claude Extensions Settings").mkdir()
+        (cdir / "Claude Extensions Settings" / f"{EXTENSION_ID}.json").write_text(
+            json.dumps({"isEnabled": True, "userConfig": {"output_folder": str(folder)}}))
+    return cdir
+
+
+def test_the_app_uses_the_extensions_folder(tmp_path, monkeypatch):
+    import sys
+
+    from floorplan.paths import extension_info, workdir
+
+    chosen = tmp_path / "architecture"
+    chosen.mkdir()
+    _fake_claude(tmp_path, monkeypatch, folder=chosen)
+    monkeypatch.delenv("FLOORPLAN_WORKDIR", raising=False)
+    assert extension_info() == {"version": "0.2.0", "folder": str(chosen), "enabled": True}
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert workdir() == chosen  # the installed app follows the extension
+    monkeypatch.setenv("FLOORPLAN_WORKDIR", str(tmp_path / "x"))
+    assert workdir() == tmp_path / "x"  # what Claude starts it with always wins
+
+
+def test_the_app_installs_and_updates_the_extension(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    import zipfile
+
+    from floorplan import claude_ext
+    from floorplan.app import VERSION
+
+    _fake_claude(tmp_path, monkeypatch, version=None)
+    assert not claude_ext.status()["can_install"]  # the command-line program carries no extension
+    mcpb = tmp_path / "FloorplanCAD-darwin.mcpb"
+    with zipfile.ZipFile(mcpb, "w") as z:
+        z.writestr("manifest.json", json.dumps({"version": VERSION, "user_config": {"output_folder": {"default": "${DOCUMENTS}"}}}))
+        z.writestr("server/FloorplanCAD", b"\0" * 1000)
+    monkeypatch.setenv("FLOORPLAN_EXTENSION", str(mcpb))
+    st = claude_ext.status()
+    assert st["can_install"] and not st["installed"] and not st["needs_update"]
+
+    opened = []
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: opened.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    folder = tmp_path / "Plans"
+    msg = claude_ext.install(folder)
+    assert opened[0][:3] == ["open", "-a", "Claude"] and "Click Install" in msg and folder.is_dir()
+    with zipfile.ZipFile(opened[0][3]) as z:  # the install box starts with the app's folder
+        assert json.loads(z.read("manifest.json"))["user_config"]["output_folder"]["default"] == str(folder)
+        assert z.read("server/FloorplanCAD") == b"\0" * 1000
+
+    _fake_claude(tmp_path / "old", monkeypatch, version="0.2.0", folder=folder)
+    assert claude_ext.status()["needs_update"]  # an older extension: the app offers the update
+
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1))
+    with pytest.raises(RuntimeError, match="claude.ai/download"):
+        claude_ext.install(folder)
+
+
+def test_ready_made_prompts():
+    from floorplan import server
+
+    prompts = {p.name: p for p in asyncio.run(server.mcp.list_prompts())}
+    assert set(prompts) == {"make_plan", "import_drawing", "review_files", "make_3d", "check_plan"}
+    assert [a.name for a in prompts["make_plan"].arguments if a.required] == ["brief"]
+    text = asyncio.run(server.mcp.get_prompt("import_drawing", {"file": "client.dxf"})).messages[0].content.text
+    assert "'client.dxf'" in text and "import_dxf" in text and "export_3d" in text
+    text = asyncio.run(server.mcp.get_prompt("check_plan", {})).messages[0].content.text
+    assert "list_files" in text and "Don't change the plan" in text
+
+
+def test_app_mode_marker(tmp_path, monkeypatch):
+    """The Windows app is told apart from the command-line program by a marker file inside it."""
+    import sys
+
+    from floorplan import app
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "Floorplan CAD.exe"))
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert not app.in_app_bundle()
+    (tmp_path / "app-mode.txt").write_text("app")
+    assert app.in_app_bundle()
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "none"), raising=False)
+    monkeypatch.setattr(sys, "executable", "/Applications/FloorplanCAD.app/Contents/MacOS/FloorplanCAD")
+    assert app.in_app_bundle()
+
+
+def test_app_falls_back_to_browser(monkeypatch):
+    """No web view (a PC without Edge WebView2): the app opens in the browser instead of failing."""
+    import builtins
+    import threading
+
+    from floorplan import desktop
+
+    real_import = builtins.__import__
+
+    def no_webview(name, *a, **k):
+        if name == "webview":
+            raise ImportError("no WebView2")
+        return real_import(name, *a, **k)
+
+    opened = []
+    monkeypatch.setattr(builtins, "__import__", no_webview)
+    monkeypatch.setattr(desktop.webbrowser, "open", opened.append)
+    monkeypatch.setattr(threading.Event, "wait", lambda self, *a: True)
+    assert desktop.run() == 0
+    assert opened and opened[0].startswith("http://127.0.0.1:") and opened[0].endswith("?app=1")

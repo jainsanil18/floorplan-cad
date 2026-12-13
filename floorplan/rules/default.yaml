@@ -1,0 +1,189 @@
+# Default rules for floorplan-cad.
+#
+# Copy this file, change what you need, and point the engine at it
+# (FLOORPLAN_RULES=path/to/rules.yaml, or `rules_file` in the MCP `new_plan` tool).
+# Your file is merged over this one, so it only needs the keys you change.
+#
+# Units are millimetres unless a key says otherwise.
+# The room-size defaults are placeholders loosely based on India's NBC 2016
+# residential minimums. Check them against the code that applies to your site.
+
+drawing:
+  scale: 100            # 1:100. Text heights below are paper sizes; the engine scales them.
+  title_block: true
+
+walls:
+  exterior_mm: 230      # one-brick wall
+  interior_mm: 115      # half-brick partition
+
+# Layer names, colours and lineweights.
+# color: an AutoCAD colour index (1-255) or an RGB list like [255, 128, 0].
+# lineweight: mm (0.13, 0.18, 0.25, 0.35, 0.50, 0.70 ...).
+layers:
+  walls:    { name: A-WALL,       color: 7, lineweight: 0.50 }
+  doors:    { name: A-DOOR,       color: 4, lineweight: 0.25 }
+  windows:  { name: A-GLAZ,       color: 5, lineweight: 0.25 }
+  labels:   { name: A-ANNO-TEXT,  color: 7, lineweight: 0.18 }
+  dims:     { name: A-ANNO-DIMS,  color: 3, lineweight: 0.18 }
+  title:    { name: A-ANNO-TTLB,  color: 7, lineweight: 0.25 }
+  plot:     { name: A-SITE-PLOT,  color: 8, lineweight: 0.18, linetype: DASHED }
+  stairs:   { name: A-FLOR-STRS,  color: 6, lineweight: 0.25 }
+  furniture: { name: A-FURN,      color: 8, lineweight: 0.13 }
+  fill_prefix: A-AREA-          # room fills go on A-AREA-BEDROOM, A-AREA-KITCHEN ...
+
+wall_fill: { color: [60, 60, 60] }   # solid hatch inside walls; set to null for outlines only
+
+text:
+  font: arial.ttf
+  label_height_mm: 2.5
+  title_height_mm: 5.0
+
+# Room tag text. Fields: {NAME} {TYPE} {AREA} (m², clear) {W} {D} (m, clear) {AREA_SQFT}
+labels:
+  format: "{NAME}\n{AREA:.1f} m²\n{W:.2f} x {D:.2f}"
+  uppercase_name: true
+
+dimensions:
+  text_height_mm: 2.0
+  arrow_mm: 1.5
+  first_offset_mm: 12     # paper distance from the outer wall face to the first dimension line
+  row_gap_mm: 8           # paper distance between dimension rows
+  decimals: 0
+
+windows:
+  default_width_mm: 1200
+  height_mm: 1200         # used to work out glazed area for the light rule
+
+doors:
+  entrance_width_mm: 1000
+  min_jamb_mm: 100        # gap between a door/window and the face of the next wall
+
+adjacency:
+  # No door or opening may join these room types.
+  no_door_between:
+    - [bathroom, kitchen]
+    - [toilet, kitchen]
+    - [bathroom, dining]
+    - [toilet, dining]
+  # The main entrance should open from one of these (warning only).
+  entrance_from: [living, foyer, corridor]
+
+# Per room type. Any key missing falls back to `default`.
+#   fill            RGB room fill colour
+#   min_area_m2     clear floor area, inside the wall faces
+#   min_width_mm    clear width, the shorter side
+#   max_aspect      longest side / shortest side (warning only)
+#   window_ratio    glazed area must be at least this fraction of floor area (0 = none needed)
+#   door_default_mm default door width; a door takes the smaller default of its two rooms
+#   door_min_mm     a door narrower than this (the smaller of its two rooms) is an error
+#   exterior_wall_mm  thinner outer wall for this room (e.g. a balcony parapet)
+room_types:
+  default:   { fill: [230, 230, 230], min_area_m2: 0,   min_width_mm: 0,    max_aspect: 3.0, window_ratio: 0,    door_default_mm: 900, door_min_mm: 750 }
+  living:    { fill: [255, 230, 170], min_area_m2: 9.5, min_width_mm: 2400, window_ratio: 0.10, door_default_mm: 1000 }
+  dining:    { fill: [255, 210, 160], min_area_m2: 7.5, min_width_mm: 2400, window_ratio: 0.10 }
+  bedroom:   { fill: [180, 210, 255], min_area_m2: 9.5, min_width_mm: 2400, window_ratio: 0.10, door_min_mm: 800 }
+  study:     { fill: [200, 190, 240], min_area_m2: 7.5, min_width_mm: 2100, window_ratio: 0.10 }
+  kitchen:   { fill: [255, 190, 150], min_area_m2: 5.0, min_width_mm: 1800, window_ratio: 0.10, door_default_mm: 900 }
+  bathroom:  { fill: [170, 230, 230], min_area_m2: 2.8, min_width_mm: 1200, window_ratio: 0.05, door_default_mm: 750, door_min_mm: 700 }
+  toilet:    { fill: [170, 230, 230], min_area_m2: 1.1, min_width_mm: 900,  window_ratio: 0.05, door_default_mm: 750, door_min_mm: 700 }
+  corridor:  { fill: [235, 235, 235], min_area_m2: 0,   min_width_mm: 1000, max_aspect: 20,   door_default_mm: 1000 }
+  foyer:     { fill: [240, 225, 200], min_area_m2: 1.5, min_width_mm: 1200 }
+  utility:   { fill: [210, 210, 190], min_area_m2: 1.5, min_width_mm: 1000, door_default_mm: 800 }
+  store:     { fill: [210, 200, 190], min_area_m2: 1.0, min_width_mm: 900,  door_default_mm: 750 }
+  balcony:   { fill: [200, 235, 190], min_area_m2: 1.5, min_width_mm: 1000, max_aspect: 6, exterior_wall_mm: 115 }
+  staircase: { fill: [220, 220, 220], min_area_m2: 4.0, min_width_mm: 1000, max_aspect: 4 }
+
+# Storeys. floor_to_floor_mm: null = model3d.wall_height_mm + model3d.slab_mm.
+# A plan can override any one storey's height.
+storeys:
+  floor_to_floor_mm: null
+  sheet_gap_mm: 3000        # gap between storeys laid side by side in the DXF
+
+# Stairs. The engine works out the number of risers from the floor-to-floor height,
+# so the riser is always at or under max_riser_mm; the checks below catch the rest.
+# Placeholders loosely based on NBC 2016 residential; check your local code.
+stairs:
+  max_riser_mm: 190
+  default_tread_mm: 250     # going (horizontal depth of one step)
+  min_tread_mm: 250
+  comfort_min_mm: 550       # 2 x riser + tread must fall in this range (the "step formula")
+  comfort_max_mm: 700
+  default_width_mm: 1000
+  min_width_mm: 900
+  min_landing_mm: 1000      # landings are at least this deep, and never shallower than the stair is wide
+  max_risers_per_flight: 15
+  handrail_mm: 900          # handrail height above the step nosings
+  guard_mm: 1000            # height of the guard rail round the stairwell on the floor above
+  cut_mm: 1200              # plan cut height: steps above it are dashed on the lower floor
+  door_clearance_mm: 600    # a door may not open onto a stair flight or stairwell within this distance
+
+# 3D model (GLB, IFC, web viewer, 3D preview). Floors take each room type's `fill` colour.
+# Colours are RGB, or RGBA where the 4th value is opacity 0-255.
+model3d:
+  wall_height_mm: 3000
+  door_height_mm: 2100
+  window_sill_mm: 900       # window head = sill + windows.height_mm
+  slab_mm: 150
+  colors:
+    wall: [238, 235, 228]
+    wall_cut: [70, 70, 70]   # the top of the walls, seen as a section cut
+    slab: [190, 190, 185]
+    door: [150, 105, 70]
+    glass: [150, 200, 230, 110]
+    stair: [214, 208, 196]
+    rail: [70, 70, 70]
+    furniture: [176, 138, 98]
+    fixture: [246, 246, 244]
+    upholstery: [214, 199, 173]
+    plant: [92, 140, 80]
+
+# Materials for the 3D model. Each one is drawn by code from a pattern and colours, or is an image file
+# (put it in Floorplans/Studio/textures, or upload it in the Studio). size_mm: how wide one repeat of the
+# texture is in real life (a 2 x 2 tile pattern with size_mm 1200 gives 600 mm tiles).
+#   pattern: solid | noise | wood | planks | tiles | bricks | marble | speckle | brushed
+#   colors:  '#rrggbb' list; the second is the grout, mortar, vein or grain colour
+#   kind:    which part it suits (walls, floors, doors, glass, stairs, rails, any): a hint for the Studio
+#   roughness / metalness / opacity: 0..1 (glass is see-through below 1)
+materials:
+  plaster:          { name: White plaster,      kind: walls,  pattern: noise,   colors: ['#eeebe4', '#dcd7cd'], size_mm: 1500, roughness: 0.95 }
+  warm_paint:       { name: Warm white paint,  kind: walls,  pattern: noise,   colors: ['#f3e9da', '#e9dcc8'], size_mm: 2000, roughness: 0.9 }
+  exposed_brick:    { name: Exposed brick,     kind: walls,  pattern: bricks,  colors: ['#a5533b', '#d9cfbf'], size_mm: 920,  roughness: 0.95 }
+  concrete:         { name: Fair-face concrete, kind: walls, pattern: noise,   colors: ['#b8b5ae', '#99968f'], size_mm: 1800, roughness: 0.95 }
+  vitrified_tiles:  { name: Vitrified tiles 600, kind: floors, pattern: tiles, colors: ['#ece8e1', '#c9c3b8'], size_mm: 1200, roughness: 0.35 }
+  anti_skid_tiles:  { name: Anti-skid tiles 300, kind: floors, pattern: tiles, colors: ['#c7c2b8', '#8f897f'], size_mm: 600,  roughness: 0.9 }
+  terracotta_tiles: { name: Terracotta tiles,  kind: floors, pattern: tiles,   colors: ['#b5603e', '#e0d3c0'], size_mm: 800,  roughness: 0.85 }
+  oak_planks:       { name: Oak planks,        kind: floors, pattern: planks,  colors: ['#b48553', '#d8b282'], size_mm: 1200, roughness: 0.6 }
+  walnut_planks:    { name: Walnut planks,     kind: floors, pattern: planks,  colors: ['#4f3322', '#77513a'], size_mm: 1200, roughness: 0.55 }
+  white_marble:     { name: White marble,      kind: floors, pattern: marble,  colors: ['#f1eee9', '#a9a39a'], size_mm: 1200, roughness: 0.25 }
+  kota_stone:       { name: Kota stone,        kind: floors, pattern: speckle, colors: ['#7f8b80', '#5e675e', '#9aa598'], size_mm: 900, roughness: 0.6 }
+  black_granite:    { name: Black granite,     kind: stairs, pattern: speckle, colors: ['#2a2a2c', '#77777d', '#c9c9cc'], size_mm: 800, roughness: 0.3 }
+  sandstone:        { name: Sandstone,         kind: stairs, pattern: noise,   colors: ['#d8c6a3', '#bfa980'], size_mm: 900,  roughness: 0.9 }
+  teak:             { name: Teak wood,         kind: doors,  pattern: wood,    colors: ['#7f5130', '#a8743f'], size_mm: 900,  roughness: 0.6 }
+  oak:              { name: Light oak,         kind: doors,  pattern: wood,    colors: ['#b8895a', '#dcb98c'], size_mm: 900,  roughness: 0.6 }
+  white_laminate:   { name: White laminate,    kind: doors,  pattern: solid,   color: '#f2efe8', size_mm: 1000, roughness: 0.4 }
+  clear_glass:      { name: Clear glass,       kind: glass,  pattern: solid,   color: '#96c8e6', size_mm: 1000, roughness: 0.05, opacity: 0.4 }
+  frosted_glass:    { name: Frosted glass,     kind: glass,  pattern: solid,   color: '#e4edf1', size_mm: 1000, roughness: 0.5,  opacity: 0.8 }
+  tinted_glass:     { name: Tinted glass,      kind: glass,  pattern: solid,   color: '#4d6a72', size_mm: 1000, roughness: 0.05, opacity: 0.55 }
+  black_steel:      { name: Black steel,       kind: rails,  pattern: brushed, colors: ['#2b2b2b', '#484848'], size_mm: 600, roughness: 0.4, metalness: 0.6 }
+  brushed_steel:    { name: Brushed steel,     kind: rails,  pattern: brushed, colors: ['#a7abaf', '#cfd3d7'], size_mm: 600, roughness: 0.35, metalness: 0.85 }
+  teak_rail:        { name: Teak handrail,     kind: rails,  pattern: wood,    colors: ['#7f5130', '#a8743f'], size_mm: 600, roughness: 0.6 }
+  walnut:           { name: Walnut,            kind: furniture, pattern: wood,  colors: ['#5a3b27', '#7d563a'], size_mm: 800, roughness: 0.55 }
+  light_wood:       { name: Light wood,        kind: furniture, pattern: wood,  colors: ['#c9a273', '#e2c49b'], size_mm: 800, roughness: 0.6 }
+  grey_fabric:      { name: Grey fabric,       kind: upholstery, pattern: noise, colors: ['#8d8f93', '#7a7c80'], size_mm: 400, roughness: 1.0 }
+  beige_fabric:     { name: Beige fabric,      kind: upholstery, pattern: noise, colors: ['#d6c7ad', '#c4b497'], size_mm: 400, roughness: 1.0 }
+  white_ceramic:    { name: White ceramic,     kind: fixtures,  pattern: solid, color: '#f6f6f3', size_mm: 1000, roughness: 0.15 }
+
+# Which material each part of the building uses. null = the plain colour in model3d.colors;
+# for floors, null = the room type's fill colour from the 2D plan (handy for telling rooms apart).
+# floors can name a material per room type: { default: oak_planks, bathroom: anti_skid_tiles }.
+finishes:
+  walls: plaster
+  floors: { default: null }
+  doors: teak
+  glass: clear_glass
+  stairs: sandstone
+  rails: black_steel
+  slabs: concrete
+  furniture: light_wood
+  upholstery: beige_fabric
+  fixtures: white_ceramic

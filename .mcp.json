@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "floorplan": {
+      "command": "uv",
+      "args": ["run", "floorplan-mcp"],
+      "env": { "FLOORPLAN_WORKDIR": "output" }
+    }
+  }
+}

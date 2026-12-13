@@ -1,0 +1,259 @@
+"""3D model of a plan: walls with real door and window openings, floors, slabs, door leaves, glass, stairs.
+
+Built in millimetres, z up, from the same 2D wall outline the DXF uses, so the two always agree.
+Storeys stack at their elevations; each upper floor slab has a hole where a stair comes up.
+`cut_height` (mm above ground floor level) builds the model as if sliced there (a dollhouse view).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+import trimesh
+from shapely.geometry import LineString, box
+from shapely.ops import unary_union
+
+from . import materials as MAT
+from .geometry2d import door_swing, polys, wall_geometry
+from .model import (
+    Door, Plan, Window, clear_area_m2, clear_rect, elevation, room_type_rules, storey_count, storey_name, storey_plan, wall_height,
+)
+from .furniture import plan_solids
+from .stairs import openings_above, stair_geoms
+
+LEAF_MM = 40
+GLASS_MM = 12
+FLOOR_MM = 15
+RAIL_R = 22
+BALUSTER_MM = 20
+NEWEL_MM = 70
+
+
+@dataclass
+class Part:
+    name: str
+    kind: str  # wall, wall_cut, floor, slab, door, glass, stair, rail (stair handrail), guard (round a stairwell),
+    #            furniture, upholstery, fixture, plant
+    mesh: trimesh.Trimesh
+    rgba: tuple[int, int, int, int]
+    room: str | None = None
+    storey: int = 0
+    material: str | None = None  # id in rules['materials'], or None for a plain colour
+
+
+@dataclass
+class Model3D:
+    parts: list[Part]
+    rooms: list[dict] = field(default_factory=list)  # label anchors: name, type, area, x, y, z (mm), storey
+    top: float = 3000.0  # highest point built, mm
+    storeys: list[dict] = field(default_factory=list)  # index, name, elevation, wall_height, cut/solid wall outlines
+    cut: float | None = None
+
+    @property
+    def bounds(self) -> np.ndarray:
+        b = np.array([p.mesh.bounds for p in self.parts if len(p.mesh.faces)])
+        return np.array([b[:, 0].min(axis=0), b[:, 1].max(axis=0)])
+
+    def label_storey(self) -> int:
+        """The storey whose rooms a view should label: the highest one the cut reaches."""
+        cut = self.cut if self.cut else math.inf
+        visible = [s["index"] for s in self.storeys if s["elevation"] < cut]
+        return max(visible) if visible else 0
+
+
+SLOT = {"wall": "walls", "floor": "floors", "door": "doors", "glass": "glass", "stair": "stairs",
+        "rail": "rails", "guard": "rails", "slab": "slabs", "furniture": "furniture", "upholstery": "upholstery",
+        "fixture": "fixtures"}
+PART_KIND = {"furniture": "furniture", "upholstery": "upholstery", "fixtures": "fixture", "plants": "plant"}
+
+
+def rgba(c) -> tuple[int, int, int, int]:
+    c = [int(v) for v in c]
+    return tuple(c + [255]) if len(c) == 3 else tuple(c)  # type: ignore[return-value]
+
+
+def prism(geom, z0: float, z1: float) -> trimesh.Trimesh | None:
+    if z1 - z0 <= 0.5:
+        return None
+    meshes = []
+    for p in polys(geom):
+        if p.area < 1:
+            continue
+        m = trimesh.creation.extrude_polygon(p, z1 - z0)
+        m.apply_translation((0, 0, z0))
+        meshes.append(m)
+    return trimesh.util.concatenate(meshes) if meshes else None
+
+
+def heightfield_mesh(xs: list[float], ys: list[float], h: np.ndarray, z0: float) -> trimesh.Trimesh | None:
+    """Solid from a height field: a top face per cell, and walls only where neighbouring cells differ.
+    Faces wind outward, so the mesh is closed with nothing hidden inside it."""
+    tris: list = []
+
+    def quad(a, b, c, d):
+        tris.extend([(a, b, c), (a, c, d)])
+
+    nx, ny = h.shape
+    H = lambda i, j: h[i, j] if 0 <= i < nx and 0 <= j < ny else 0.0  # noqa: E731
+    for i in range(nx):
+        for j in range(ny):
+            z = h[i, j]
+            if z <= 0.5:
+                continue
+            x1, x2, y1, y2, top = xs[i], xs[i + 1], ys[j], ys[j + 1], z0 + z
+            quad((x1, y1, top), (x2, y1, top), (x2, y2, top), (x1, y2, top))
+            quad((x1, y2, z0), (x2, y2, z0), (x2, y1, z0), (x1, y1, z0))
+            for (di, dj) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                lo = z0 + min(H(i + di, j + dj), z)
+                if lo >= top - 0.5:
+                    continue
+                if di == 1:
+                    quad((x2, y1, lo), (x2, y2, lo), (x2, y2, top), (x2, y1, top))
+                elif di == -1:
+                    quad((x1, y2, lo), (x1, y1, lo), (x1, y1, top), (x1, y2, top))
+                elif dj == 1:
+                    quad((x2, y2, lo), (x1, y2, lo), (x1, y2, top), (x2, y2, top))
+                else:
+                    quad((x1, y1, lo), (x2, y1, lo), (x2, y1, top), (x1, y1, top))
+    if not tris:
+        return None
+    tri = np.array(tris, dtype=float)
+    return trimesh.Trimesh(tri.reshape(-1, 3), np.arange(len(tri) * 3).reshape(-1, 3), process=True)
+
+
+def balustrade(rails, bars, posts, E: float, cut: float) -> trimesh.Trimesh | None:
+    """Handrail (round, clipped at the cut), thin square balusters and chunkier newel posts.
+    Heights are above the storey floor at elevation E."""
+    parts = []
+    for (x0, y0, z0), (x1, y1, z1) in rails:
+        z0, z1 = E + z0, E + z1
+        if min(z0, z1) >= cut:
+            continue
+        if max(z0, z1) > cut:  # trim the rail where it crosses the cut
+            if z1 > z0:
+                t = (cut - z0) / (z1 - z0)
+                x1, y1, z1 = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, cut
+            else:
+                t = (cut - z1) / (z0 - z1)
+                x0, y0, z0 = x1 + (x0 - x1) * t, y1 + (y0 - y1) * t, cut
+        parts.append(trimesh.creation.cylinder(RAIL_R, segment=np.array([[x0, y0, z0], [x1, y1, z1]]), sections=12))
+    for size, items in ((BALUSTER_MM, bars), (NEWEL_MM, posts)):
+        for x, y, zb, zt in items:
+            zb, zt = E + zb, min(E + zt, cut)
+            if zt - zb > 1:
+                parts.append(prism(box(x - size / 2, y - size / 2, x + size / 2, y + size / 2), zb, zt))
+    parts = [p for p in parts if p is not None]
+    return trimesh.util.concatenate(parts) if parts else None
+
+
+def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> Model3D:
+    m3 = rules["model3d"]
+    col = m3["colors"]
+    door_h = float(m3["door_height_mm"])
+    sill = float(m3["window_sill_mm"])
+    head = sill + float(rules["windows"]["height_mm"])
+    ext = rules["walls"]["exterior_mm"]
+    slab = float(m3["slab_mm"])
+    cut = float(cut_height) if cut_height else math.inf
+    n = storey_count(plan)
+    parts: list[Part] = []
+    rooms: list[dict] = []
+    storeys: list[dict] = []
+
+    for s in range(n):
+        sub = storey_plan(plan, s)
+        if not sub.rooms:
+            continue
+        E = elevation(plan, rules, s)
+        H = wall_height(plan, rules, s)
+        pre = f"{storey_name(plan, s)}: " if n > 1 else ""
+
+        def add(name, kind, mesh, color, room=None, rtype=None, _s=s, _pre=pre):
+            if mesh is not None and len(mesh.faces):
+                mid = MAT.finish(rules, SLOT[kind], rtype) if kind in SLOT else None
+                parts.append(Part(_pre + name, kind, mesh, MAT.rgba(rules, mid) if mid else rgba(color), room, _s, mid))
+
+        geo = wall_geometry(sub, rules)
+        holes = openings_above(plan, rules, s)
+        void = unary_union(holes) if holes else None
+        foot = unary_union([box(r.x, r.y, r.x2, r.y2) for r in sub.rooms]).buffer(ext / 2, join_style="mitre")
+        add("slab", "slab", prism(foot.difference(void) if void is not None else foot, E - slab, min(E, cut)), col["slab"])
+        storeys.append({"index": s, "name": storey_name(plan, s), "elevation": E, "wall_height": H, "cut": geo.cut, "solid": geo.solid})
+        if cut <= E:
+            break
+        top = min(H, cut - E)  # wall top above this floor
+
+        # --- walls: full-height pieces between openings, plus the bits below sills and above heads
+        wall_meshes = [prism(geo.cut, E, E + top)]
+        for o in geo.openings:
+            gap = geo.opening_box(o, extra=2)
+            if isinstance(o.item, Window):
+                wall_meshes.append(prism(gap, E, E + min(sill, top)))
+                wall_meshes.append(prism(gap, E + min(head, top), E + top))
+            else:
+                wall_meshes.append(prism(gap, E + min(door_h, top), E + top))
+        wall_meshes = [m for m in wall_meshes if m is not None]
+        if wall_meshes:
+            walls = trimesh.util.concatenate(wall_meshes)
+            walls.merge_vertices()
+            up = (walls.face_normals[:, 2] > 0.9) & (np.abs(walls.triangles_center[:, 2] - (E + top)) < 1)
+            add("walls", "wall", walls.submesh([np.where(~up)[0]], append=True), col["wall"])
+            add("wall tops", "wall_cut", walls.submesh([np.where(up)[0]], append=True), col["wall_cut"])
+
+        # --- floors
+        for r in sub.rooms:
+            fill = room_type_rules(rules, r.type).get("fill", [230, 230, 230])
+            area = box(r.x, r.y, r.x2, r.y2).difference(geo.solid)
+            if void is not None:
+                area = area.difference(void)
+            add(f"floor: {r.name}", "floor", prism(area, E, E + FLOOR_MM), fill, r.name, r.type)
+            x1, y1, x2, y2 = clear_rect(plan, r, rules)
+            rooms.append({"name": r.name, "type": r.type, "area_m2": round(clear_area_m2(plan, r, rules), 2),
+                          "x": (x1 + x2) / 2, "y": (y1 + y2) / 2, "z": E, "storey": s, "color": list(rgba(fill))})
+
+        # --- door leaves (open at 90°, like the plan symbol) and glass
+        for o in geo.openings:
+            if isinstance(o.item, Door) and o.item.kind == "door":
+                P, Q, _ = door_swing(sub, o, geo.thickness[o.id])
+                leaf = LineString([P, Q]).buffer(LEAF_MM / 2, cap_style="flat")
+                add(f"door {o.id}", "door", prism(leaf, E + FLOOR_MM, E + min(door_h, top)), col["door"])
+            elif isinstance(o.item, Window):
+                a, b = ((o.start, o.coord), (o.end, o.coord)) if o.orient == "H" else ((o.coord, o.start), (o.coord, o.end))
+                pane = LineString([a, b]).buffer(GLASS_MM / 2, cap_style="flat")
+                add(f"window {o.id}", "glass", prism(pane, E + sill, E + min(head, top)), col["glass"])
+
+        # --- furniture and fixtures, standing on the floor finish; cut like the walls
+        for f in sub.furniture:
+            if not sub.has_room(f.room):
+                continue
+            by_kind: dict[str, list] = {}
+            for poly, z0, z1, slot in plan_solids(sub, rules, f):
+                lo, hi = E + FLOOR_MM + z0, min(E + FLOOR_MM + z1, cut)
+                m = prism(poly, lo, hi) if hi > lo else None
+                if m is not None:
+                    by_kind.setdefault(PART_KIND.get(slot, "furniture"), []).append(m)
+            rtype = sub.room(f.room).type
+            for kind, ms in by_kind.items():
+                color = col.get(kind, col.get("furniture", [176, 138, 98]))
+                add(f"{f.label or f.kind.replace('_', ' ')} {f.id}", kind, trimesh.util.concatenate(ms), color, f.room, rtype)
+
+        # --- stairs that start on this storey: one solid stepped block, then the balustrade.
+        # They are never cut: a dollhouse view of this floor shows its whole stair, as plans do.
+        for g in stair_geoms(plan, rules):
+            if g.storey == s:
+                add(f"stair {g.stair.id}", "stair", heightfield_mesh(*g.height_grid(), E), col.get("stair", [214, 208, 196]))
+                add(f"handrail {g.stair.id}", "rail", balustrade(g.rails, g.balusters(), g.newels(), E, math.inf), col.get("rail", [70, 70, 70]))
+            elif g.storey == s - 1:  # guard rail round the stairwell coming up into this floor
+                gz = rules["stairs"].get("guard_mm", 1000)
+                rails, bars = [], []
+                for (ax, ay), (bx, by) in g.guard():
+                    rails.append(((ax, ay, gz), (bx, by, gz)))
+                    n = max(1, round(math.hypot(bx - ax, by - ay) / 120))
+                    bars += [(ax + (bx - ax) * k / n, ay + (by - ay) * k / n, FLOOR_MM, gz) for k in range(n + 1)]
+                add(f"guard rail {g.stair.id}", "guard", balustrade(rails, bars, [], E, cut), col.get("rail", [70, 70, 70]))
+
+    model = Model3D(parts, rooms, 0.0, storeys, cut_height)
+    model.top = float(model.bounds[1][2]) if parts else 0.0
+    return model
