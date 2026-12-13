@@ -4,6 +4,7 @@ rules shared as a file, and Claude's list_files / view_file tools."""
 import asyncio
 import json
 import shutil
+import sys
 import urllib.error
 from pathlib import Path
 
@@ -206,8 +207,9 @@ def test_the_app_installs_and_updates_the_extension(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: opened.append(cmd) or subprocess.CompletedProcess(cmd, 0))
     folder = tmp_path / "Plans"
-    msg = claude_ext.install(folder)
-    assert opened[0][:3] == ["open", "-a", "Claude"] and "Click Install" in msg and folder.is_dir()
+    r = claude_ext.install(folder)
+    assert opened[0][:3] == ["open", "-a", "Claude"] and "Click Install" in r["message"] and folder.is_dir()
+    assert r["opened"] and r["file"] == opened[0][3] == str(claude_ext.prepared_path())
     with zipfile.ZipFile(opened[0][3]) as z:  # the install box starts with the app's folder
         assert json.loads(z.read("manifest.json"))["user_config"]["output_folder"]["default"] == str(folder)
         assert z.read("server/FloorplanCAD") == b"\0" * 1000
@@ -218,6 +220,81 @@ def test_the_app_installs_and_updates_the_extension(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1))
     with pytest.raises(RuntimeError, match="claude.ai/download"):
         claude_ext.install(folder)
+
+
+def _fake_extension(tmp_path, monkeypatch):
+    import tempfile
+    import zipfile
+
+    from floorplan.app import VERSION
+
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))  # where the prepared copy goes, per test
+    _fake_claude(tmp_path, monkeypatch, version=None)
+    mcpb = tmp_path / "FloorplanCAD-win32.mcpb"
+    with zipfile.ZipFile(mcpb, "w") as z:
+        z.writestr("manifest.json", json.dumps({"version": VERSION, "user_config": {"output_folder": {"default": "${DOCUMENTS}"}}}))
+    monkeypatch.setenv("FLOORPLAN_EXTENSION", str(mcpb))
+
+
+def test_windows_without_an_mcpb_handler_offers_the_file(tmp_path, monkeypatch):
+    """Claude Desktop may not register .mcpb on Windows: then opening the file only brings up Windows' 'How do you
+    want to open this file?' box. The app skips that and hands over the file's path to install by hand."""
+    import os
+    import sys
+
+    from floorplan import claude_ext
+
+    _fake_extension(tmp_path, monkeypatch)
+    started = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os, "startfile", started.append, raising=False)
+
+    monkeypatch.setattr(claude_ext, "has_handler", lambda ext=".mcpb": False)
+    r = claude_ext.install(tmp_path / "Plans")
+    assert not r["opened"] and not started  # no 'Open with' box
+    assert "Install Extension" in r["message"] and "claude.ai/download" in r["message"]
+    assert Path(r["file"]).is_file() and r["file"] == str(claude_ext.prepared_path())
+
+    monkeypatch.setattr(claude_ext, "has_handler", lambda ext=".mcpb": True)
+    r = claude_ext.install(tmp_path / "Plans")
+    assert r["opened"] and started == [r["file"]] and "Click Install" in r["message"]
+
+    def refuse(f):
+        raise OSError("no association")
+
+    monkeypatch.setattr(os, "startfile", refuse, raising=False)
+    assert not claude_ext.install(tmp_path / "Plans")["opened"]  # opening failed: still offers the file
+
+
+def test_has_handler_answers_on_this_platform():
+    from floorplan import claude_ext
+
+    assert isinstance(claude_ext.has_handler(".mcpb"), bool)
+    assert claude_ext.has_handler(".floorplan-no-such-type-xyz") is (sys.platform != "win32")
+
+
+def test_studio_shows_the_extension_file(plans, studio, tmp_path, monkeypatch):
+    from floorplan import claude_ext
+    from floorplan import studio as S
+
+    _fake_extension(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(claude_ext, "has_handler", lambda ext=".mcpb": False)
+    revealed = []
+    monkeypatch.setattr(S, "_reveal_file", revealed.append)
+    url = S.start(None, open_browser=False)
+    try:
+        with pytest.raises(urllib.error.HTTPError) as e:  # nothing prepared yet
+            _call(url + "api/claude/reveal", {})
+        assert e.value.code == 400
+        d = json.loads(_call(url + "api/claude/connect", {})[1])
+        assert d["opened"] is False and d["extension_file"] == str(claude_ext.prepared_path())
+        _call(url + "api/claude/reveal", {"path": "C:/elsewhere/evil.mcpb"})  # the page can't pick what is shown
+        assert revealed == [claude_ext.prepared_path()]
+    finally:
+        S._running.pop("httpd").shutdown()
+        S._running.clear()
 
 
 def test_ready_made_prompts():

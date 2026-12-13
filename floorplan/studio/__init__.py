@@ -369,6 +369,13 @@ def make_handler(studio: Studio, port_ref: list):
                         _reveal_file(LIB.resolve(body["path"]))
                     elif path == "/api/folder/reveal":
                         _reveal(LIB.root())
+                    elif path == "/api/claude/reveal":  # the prepared extension file, to install it by hand
+                        from .. import claude_ext
+
+                        f = claude_ext.prepared_path()
+                        if f is None or not f.exists():
+                            raise FileNotFoundError("press Install in Claude Desktop first")
+                        _reveal_file(f)
                     elif path == "/api/file/show":  # show this plan in the Materials and Rules 3D view
                         p = LIB.resolve(body["path"])
                         Plan.load(p)
@@ -379,7 +386,8 @@ def make_handler(studio: Studio, port_ref: list):
                         from .. import claude_ext
 
                         if claude_ext.bundled() is not None:  # the app: install (or update) the real extension
-                            out["message"] = claude_ext.install(workdir())
+                            r = claude_ext.install(workdir())
+                            out.update(message=r["message"], extension_file=r["file"], opened=r["opened"])
                         else:
                             from ..app import install_claude
 

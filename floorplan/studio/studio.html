@@ -110,6 +110,10 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px;wor
 .fl .tm{font-size:12px;color:var(--mute)}
 .chip{font-size:13px;border-radius:16px;padding:4px 10px;border:1px solid var(--line);color:var(--mute)}
 .chip.on{color:var(--ok);border-color:currentColor}
+.extbox{flex-basis:100%;border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:10px 12px}
+.extbox p{margin:0 0 8px;font-size:14px}
+.extrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.extrow code{flex:1;min-width:240px;font-size:13px;padding:6px 8px;background:var(--bg);border:1px solid var(--line);user-select:all}
 .ruleio{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 .ruleio a{font:inherit;font-size:14px;min-height:38px;padding:0 14px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none;display:inline-flex;align-items:center}
 .stage iframe[hidden]{display:none}
@@ -127,6 +131,10 @@ body.wide main{grid-template-columns:minmax(0,1fr)}
  <span id="claude" class="chip" role="status"></span>
  <button id="connect" hidden title="Adds this program to Claude Desktop's settings, so Claude can use the floor plan tools">Add to Claude Desktop</button>
  <button id="reveal" title="Open the folder with your rules file and textures">Open settings folder</button>
+ <div id="extbox" class="extbox" role="region" aria-label="Claude extension file" hidden>
+  <p id="extmsg"></p>
+  <div class="extrow"><code id="extpath"></code><button id="extcopy">Copy path</button><button id="extshow">Show in folder</button><button id="extclose" aria-label="Close">×</button></div>
+ </div>
 </header>
 <main>
  <aside>
@@ -488,8 +496,33 @@ function renderClaude() {
   $('connect').textContent = c.needs_update ? `Update Claude extension to ${c.app_version}` : c.can_install ? 'Install in Claude Desktop' : 'Add to Claude Desktop';
 }
 $('connect').addEventListener('click', async () => {
-  try { const d = await act('/api/claude/connect', {}, 'Opening Claude Desktop…'); say(d.message, 'ok'); } catch {}
+  try {
+    const d = await act('/api/claude/connect', {}, 'Opening Claude Desktop…');
+    say(d.message, 'ok');
+    if (d.extension_file) showExtension(d);
+  } catch {}
 });
+// the extension file, to install by hand when Claude Desktop doesn't open it (Windows may not know .mcpb files)
+function showExtension(d) {
+  $('extmsg').textContent = d.opened
+    ? "Claude Desktop didn't open? Install the extension by hand: in Claude Desktop open Settings, then Extensions, then Advanced settings, click Install Extension and pick this file."
+    : d.message;
+  $('extpath').textContent = d.extension_file;
+  $('extbox').hidden = false;
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return; } catch {}
+  const t = document.createElement('textarea');  // older webviews: the clipboard API can be missing or blocked
+  t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+  document.body.append(t); t.select();
+  const ok = document.execCommand('copy');
+  t.remove();
+  if (!ok) throw new Error('copy failed');
+}
+$('extcopy').addEventListener('click', () => copyText($('extpath').textContent)
+  .then(() => say('Copied the extension file path', 'ok')).catch(() => say('Could not copy: select the path and press Ctrl+C', 'bad')));
+$('extshow').addEventListener('click', () => api('/api/claude/reveal', {}).then(() => say('Showing the extension file', 'ok')).catch(x => say(x.message, 'bad')));
+$('extclose').addEventListener('click', () => { $('extbox').hidden = true; });
 setInterval(() => { if (!document.hidden && S) api('/api/state').then(d => { if (JSON.stringify(d.claude) !== JSON.stringify(S.claude)) { S.claude = d.claude; renderClaude(); } }).catch(() => {}); }, 5000);
 
 // ---- shell ----------------------------------------------------------------------------------
