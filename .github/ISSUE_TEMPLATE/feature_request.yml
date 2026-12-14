@@ -1,0 +1,44 @@
+name: Feature idea
+description: Something Floorplan CAD should do, or a building rule it should check.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The job you're doing and where Floorplan CAD falls short. This matters more than the solution.
+      placeholder: I draw plans for clients in Pune, and every plan needs a parking bay drawn on it.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      placeholder: Let Claude add a parking bay as a room type, with the local minimum size as a rule.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      multiple: true
+      options:
+        - Drawing plans (rooms, doors, windows, stairs, furniture)
+        - Building rules
+        - Importing drawings
+        - 3D model and viewer
+        - Export formats (DXF, DWG, GLB, IFC, HTML)
+        - The app (Studio)
+        - Working with Claude
+        - Installing
+  - type: textarea
+    id: rules
+    attributes:
+      label: Rule source, if it's a building rule
+      description: Name the code and clause, such as "NBC 2016, Part 3, clause 8.4". A link helps.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Helping out
+      options:
+        - label: I'd like to work on this myself.

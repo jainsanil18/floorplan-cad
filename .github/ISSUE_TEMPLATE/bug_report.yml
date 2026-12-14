@@ -1,0 +1,68 @@
+name: Bug report
+description: Something in Floorplan CAD broke or gave a wrong result.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. If a drawing didn't import properly, use the **Drawing didn't import right** form instead.
+
+        **Don't attach a client's drawings or anything with a real address on it.** A small made-up plan that shows the problem is best.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead.
+      placeholder: |
+        I asked Claude for a 3-bed house, then clicked Download 3D as CAD.
+        I expected a DXF file, but the app showed "Export failed".
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Floorplan CAD
+        2. Open the Files tab and pick two-bed-flat.json
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - In Claude Desktop (Claude using the extension)
+        - In the Floorplan CAD app
+        - In the exported file (DXF, GLB, IFC or HTML)
+        - Installing
+        - Command line or from source
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Floorplan CAD version
+      description: Shown in Windows Settings → Apps, or in the installer's file name.
+      placeholder: "0.3.1"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows or macOS version
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: input
+    id: other
+    attributes:
+      label: Other software involved
+      description: Claude Desktop version, or the CAD/BIM program you opened the file in.
+      placeholder: "Claude Desktop 1.2, AutoCAD 2024"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error message or screenshot
+      description: Paste any error text, or drag a screenshot or a plan file (.json) here.

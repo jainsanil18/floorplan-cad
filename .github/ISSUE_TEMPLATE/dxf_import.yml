@@ -1,0 +1,45 @@
+name: Drawing didn't import right
+description: A DXF was imported with missing, extra or wrong rooms, doors, windows or stairs.
+labels: ["import"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Drawings vary a lot, so the drawing itself is the most useful thing you can share.
+
+        **Only attach a drawing you're allowed to share publicly.** Everything on this page is public. If the drawing is a client's, delete their name, address and title block first, or redraw the part that goes wrong.
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What came out wrong?
+      placeholder: |
+        The kitchen and dining room came out as one room.
+        The door between Bed 2 and the passage is missing.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should it have found?
+      placeholder: Kitchen 2.4 × 3.0 m and Dining 3.3 × 3.8 m, with a door between them.
+  - type: textarea
+    id: drawing
+    attributes:
+      label: The drawing
+      description: |
+        Drag the DXF here. GitHub only takes some file types, so zip it first (drawing.zip).
+        Also add the picture import_dxf returned, if you have it: the drawing with the rooms it found in red.
+    validations:
+      required: true
+  - type: input
+    id: made-in
+    attributes:
+      label: What made the drawing?
+      placeholder: "AutoCAD 2022, saved as DXF R2018"
+  - type: input
+    id: version
+    attributes:
+      label: Floorplan CAD version
+      placeholder: "0.3.1"
+    validations:
+      required: true
