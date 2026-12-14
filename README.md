@@ -436,3 +436,13 @@ uv run floorplan rules            # print the rules in force
   (0 errors, 0 fixes); test it in AutoCAD before relying on it.
 * `examples/two-bed-flat-custom.dxf` was exported with `--force`: the custom rules flag
   Bed 2 (11.9 m² < 12) and the dressing-room door on purpose.
+
+## Contributing
+
+Bug reports, drawings that don't import well, building rules and code are all welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Floorplan CAD is licensed under the [Apache License 2.0](LICENSE). The apps include third-party libraries under their own licenses, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
+Floorplan CAD is an independent project, not made or endorsed by Anthropic. Claude is a trademark of Anthropic.

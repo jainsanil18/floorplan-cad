@@ -36,6 +36,7 @@ mkdir -p dist-win-app/FloorplanCAD/_internal/extension
 # only the manifest and icon: the app builds the .mcpb from its own files (floorplan/claude_ext.py)
 uv run python scripts/pack_mcpb.py --template dist-win-app/FloorplanCAD/_internal/extension | tail -1
 cp packaging/app-mode.txt dist-win-app/FloorplanCAD/_internal/
+cp LICENSE NOTICE THIRD-PARTY-NOTICES.txt dist-win-app/FloorplanCAD/  # next to the app, where people look for them
 NSIS_ARGS=(-V2 "-DVERSION=$V" ${FAST:+-DFAST=1})
 if command -v makensis >/dev/null; then
   makensis "${NSIS_ARGS[@]}" "-DSRC=$PWD/dist-win-app/FloorplanCAD" "-DOUT=$PWD/dist-win-app/FloorplanCAD-$V-Setup.exe" packaging/windows-installer.nsi

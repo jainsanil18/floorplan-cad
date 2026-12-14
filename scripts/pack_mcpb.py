@@ -78,7 +78,7 @@ def manifest(version: str, platform: str) -> dict:
             }
         },
         "keywords": ["floor plan", "cad", "dxf", "autocad", "3d", "ifc", "architecture"],
-        "license": "MIT",
+        "license": "Apache-2.0",
     }
 
 

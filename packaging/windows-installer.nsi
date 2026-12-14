@@ -25,7 +25,7 @@ VIAddVersionKey "ProductName" "Floorplan CAD"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Floorplan CAD installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "MIT licence"
+VIAddVersionKey "LegalCopyright" "Copyright 2026 Sanil Jain. Apache License 2.0"
 
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"

@@ -34,7 +34,8 @@ datas += [("../floorplan/rules/default.yaml", "floorplan/rules"),
           ("../floorplan/viewer/THREE-LICENSE.txt", "floorplan/viewer"),
           ("../floorplan/studio/studio.html", "floorplan/studio"),
           ("../floorplan/studio/file.html", "floorplan/studio"),
-          ("../floorplan/samples/sample-house.json", "floorplan/samples")]
+          ("../floorplan/samples/sample-house.json", "floorplan/samples"),
+          ("../LICENSE", "."), ("../NOTICE", "."), ("../THIRD-PARTY-NOTICES.txt", ".")]
 if MAC_APP:  # the app carries the Claude extension, so installing it is one button in the app
     import re as _re
 
