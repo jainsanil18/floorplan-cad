@@ -17,6 +17,7 @@ RequestExecutionLevel user
   SetCompressor zlib
 !else
   SetCompressor /SOLID lzma
+  SetCompressorDictSize 64  ; MB: a big window finds the program code the two .exe files share
 !endif
 BrandingText "Floorplan CAD ${VERSION}"
 VIProductVersion "${VERSION}.0"

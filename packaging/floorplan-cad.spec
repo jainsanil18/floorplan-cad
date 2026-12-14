@@ -93,4 +93,8 @@ else:
     if WIN_APP:  # the app, from the same analysis
         app_exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Floorplan CAD", console=False, icon="icon.ico",
                       upx=False, version="version_info.txt")
-        coll = COLLECT(app_exe, a.binaries, a.datas, name="FloorplanCAD", upx=False)
+        # and the command-line program beside it, sharing its _internal folder: the app builds the Claude extension
+        # from these two (claude_ext.prepare) instead of carrying a second, 100 MB copy of everything in a .mcpb
+        cli_exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="floorplan-cad", console=True, icon="icon.ico",
+                      upx=False, version="version_info.txt")
+        coll = COLLECT(app_exe, cli_exe, a.binaries, a.datas, name="FloorplanCAD", upx=False)

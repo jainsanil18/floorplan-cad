@@ -297,6 +297,54 @@ def test_windows_without_an_mcpb_handler_offers_the_file(tmp_path, monkeypatch):
     assert not claude_ext.install(tmp_path / "Plans")["opened"]  # opening failed: still offers the file
 
 
+def test_the_windows_app_builds_the_extension_from_its_own_files(tmp_path, monkeypatch):
+    """The Windows app carries only the extension's manifest and icon (a 100 MB smaller installer); installing
+    builds the .mcpb from them, the command-line program beside the app, and the app's _internal folder."""
+    import sys
+    import tempfile
+    import zipfile
+
+    from floorplan import claude_ext
+    from floorplan.app import VERSION
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    try:
+        import pack_mcpb
+    finally:
+        sys.path.pop(0)
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    monkeypatch.delenv("FLOORPLAN_EXTENSION", raising=False)
+    app = tmp_path / "Floorplan CAD"
+    internal = app / "_internal"
+    (internal / "numpy").mkdir(parents=True)
+    (internal / "numpy" / "core.pyd").write_bytes(b"np" * 50)
+    (internal / "python312.dll").write_bytes(b"py" * 50)
+    (internal / "app-mode.txt").write_text("app")
+    (app / "Floorplan CAD.exe").write_bytes(b"app")
+    (app / "floorplan-cad.exe").write_bytes(b"cli")
+    pack_mcpb.write_template(internal / "extension")
+    monkeypatch.setattr(sys, "_MEIPASS", str(internal), raising=False)
+
+    assert claude_ext.bundled() == internal / "extension" / "manifest.json"
+    assert claude_ext.status()["can_install"]
+    out = claude_ext.prepare(tmp_path / "Plans")
+    assert out == claude_ext.prepared_path() and out.name == f"FloorplanCAD-{VERSION}-win32.mcpb"
+    with zipfile.ZipFile(out) as z:
+        names = set(z.namelist())
+        m = json.loads(z.read("manifest.json"))
+        assert m["server"]["entry_point"] == "server/floorplan-cad.exe"
+        assert m["server"]["mcp_config"]["command"] == "${__dirname}/server/floorplan-cad.exe"
+        assert m["user_config"]["output_folder"]["default"] == str(tmp_path / "Plans") and m["version"] == VERSION
+        assert z.read("server/floorplan-cad.exe") == b"cli" and "icon.png" in names
+        assert z.read("server/_internal/numpy/core.pyd") == b"np" * 50 and "server/_internal/python312.dll" in names
+        # not the template, not the app-mode marker (Claude runs it with `mcp` anyway), not the app's window program
+        assert not any("extension/" in n or "app-mode" in n or "Floorplan CAD.exe" in n for n in names)
+
+    (app / "floorplan-cad.exe").unlink()  # an app built without the command-line program cannot offer it
+    assert claude_ext.bundled() is None
+
+
 def test_has_handler_answers_on_this_platform():
     from floorplan import claude_ext
 

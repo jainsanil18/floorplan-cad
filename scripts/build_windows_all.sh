@@ -2,7 +2,7 @@
 # Build everything for Windows on macOS or Linux, in one PyInstaller run under Docker + Wine (packaging/wine/Dockerfile):
 #   dist-win/FloorplanCAD.exe                       the command-line program (what the Claude extension runs)
 #   dist-win/FloorplanCAD-<version>-win32.mcpb      the Claude Desktop extension
-#   dist-win-app/FloorplanCAD/Floorplan CAD.exe     the app (its own window), carrying the extension
+#   dist-win-app/FloorplanCAD/Floorplan CAD.exe     the app (its own window) and floorplan-cad.exe, which build the extension
 #   dist-win-app/FloorplanCAD-<version>-Setup.exe   the installer for the app
 # Then it tests the program and the app under Wine, side by side.
 #   FAST=1     quick installer compression (a bigger file; for test builds)
@@ -33,7 +33,8 @@ step "app: add the extension, then the installer"
 rm -rf dist-win-app && mkdir -p dist-win-app
 mv dist-win/FloorplanCAD dist-win-app/FloorplanCAD
 mkdir -p dist-win-app/FloorplanCAD/_internal/extension
-cp "dist-win/FloorplanCAD-$V-win32.mcpb" dist-win-app/FloorplanCAD/_internal/extension/
+# only the manifest and icon: the app builds the .mcpb from its own files (floorplan/claude_ext.py)
+uv run python scripts/pack_mcpb.py --template dist-win-app/FloorplanCAD/_internal/extension | tail -1
 cp packaging/app-mode.txt dist-win-app/FloorplanCAD/_internal/
 NSIS_ARGS=(-V2 "-DVERSION=$V" ${FAST:+-DFAST=1})
 if command -v makensis >/dev/null; then

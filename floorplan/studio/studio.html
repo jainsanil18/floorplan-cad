@@ -505,7 +505,7 @@ $('connect').addEventListener('click', async () => {
 // the extension file, to install by hand when Claude Desktop doesn't open it (Windows may not know .mcpb files)
 function showExtension(d) {
   $('extmsg').textContent = d.opened
-    ? "Claude Desktop didn't open? Install the extension by hand: in Claude Desktop open Settings, then Extensions, then Advanced settings, click Install Extension and pick this file."
+    ? "Claude Desktop didn't open? Install the extension by hand: in Claude Desktop open Settings, then Extensions, and drag this file onto that page (or use the Extensions menu, Install Extension, and pick it)."
     : d.message;
   $('extpath').textContent = d.extension_file;
   $('extbox').hidden = false;

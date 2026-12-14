@@ -6,6 +6,7 @@ program, so the user needs no Python.
 
     python scripts/pack_mcpb.py dist/FloorplanCAD.exe     (Windows)
     python scripts/pack_mcpb.py dist/FloorplanCAD         (macOS)
+    python scripts/pack_mcpb.py --template <app>/_internal/extension   (the Windows app: manifest and icon only)
 """
 
 from __future__ import annotations
@@ -81,7 +82,27 @@ def manifest(version: str, platform: str) -> dict:
     }
 
 
+def write_template(folder: Path, exe_name: str = "floorplan-cad.exe") -> Path:
+    """For the Windows app: only manifest.json and icon.png, in `folder` (the app's _internal/extension). The app
+    builds the .mcpb from them and its own files when the user installs it (floorplan.claude_ext.prepare), so the
+    installer does not carry a second copy of the whole program."""
+    from floorplan.app import VERSION
+
+    m = manifest(VERSION, "win32")
+    exe = "server/" + exe_name
+    m["server"]["entry_point"] = exe
+    m["server"]["mcp_config"]["command"] = "${__dirname}/" + exe
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "manifest.json").write_text(json.dumps(m, indent=2), encoding="utf-8")
+    (folder / "icon.png").write_bytes((ROOT / "packaging" / "mcpb" / "icon.png").read_bytes())
+    print(f"wrote the extension template in {folder} ({len(m['tools'])} tools)")
+    return folder / "manifest.json"
+
+
 def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--template":  # pack_mcpb.py --template <app>/_internal/extension
+        write_template(Path(sys.argv[2]))
+        return 0
     if len(sys.argv) < 2:
         print(__doc__)
         return 2

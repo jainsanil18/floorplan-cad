@@ -16,7 +16,8 @@ from .paths import extension_info
 
 
 def bundled() -> Path | None:
-    """The extension file shipped inside this app, if this is the app."""
+    """The extension shipped inside this app, if this is the app: a ready .mcpb (the Mac app), or the manifest.json
+    of a template (the Windows app), from which prepare() builds the .mcpb out of the app's own folder."""
     if os.environ.get("FLOORPLAN_EXTENSION"):
         p = Path(os.environ["FLOORPLAN_EXTENSION"])
         return p if p.exists() else None
@@ -24,7 +25,23 @@ def bundled() -> Path | None:
     if not base:
         return None
     found = sorted(Path(base, "extension").glob("*.mcpb"))
-    return found[-1] if found else None
+    if found:
+        return found[-1]
+    t = Path(base, "extension", "manifest.json")
+    return t if t.is_file() and _template_program(t).is_file() else None
+
+
+def _template_program(manifest: Path) -> Path:
+    """The command-line program a template's extension runs: it sits beside the app's own .exe, next to _internal."""
+    import json
+
+    entry = json.loads(manifest.read_text(encoding="utf-8"))["server"]["entry_point"]
+    return manifest.parent.parent.parent / Path(entry).name
+
+
+# what the extension leaves out of the app's _internal folder: the template itself, and the marker that makes a
+# program with no arguments open the app window
+_SKIP = ("extension/", "app-mode.txt")
 
 
 def status() -> dict:
@@ -46,7 +63,15 @@ def status() -> dict:
 def prepared_path() -> Path | None:
     """Where prepare() writes the copy that is handed to Claude Desktop (None when this copy carries no extension)."""
     src = bundled()
-    return Path(tempfile.gettempdir()) / "FloorplanCAD-install" / src.name if src else None
+    if not src:
+        return None
+    if src.suffix != ".mcpb":
+        from .app import VERSION
+
+        name = f"FloorplanCAD-{VERSION}-win32.mcpb"
+    else:
+        name = src.name
+    return Path(tempfile.gettempdir()) / "FloorplanCAD-install" / name
 
 
 def has_handler(ext: str = ".mcpb") -> bool:
@@ -72,6 +97,8 @@ def prepare(folder: str | Path) -> Path:
         raise RuntimeError("this copy of the program does not carry the Claude extension; install the .mcpb file instead")
     out = prepared_path()
     out.parent.mkdir(parents=True, exist_ok=True)
+    if src.suffix != ".mcpb":
+        return _build_from_template(src, folder, out)
     with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w") as zout:
         for item in zin.infolist():
             data = zin.read(item.filename)
@@ -84,7 +111,38 @@ def prepare(folder: str | Path) -> Path:
     return out
 
 
-BY_HAND = "In Claude Desktop open Settings, then Extensions, then Advanced settings, click Install Extension and pick this file"
+def _build_from_template(manifest: Path, folder: str | Path, out: Path) -> Path:
+    """The Windows app's extension: the template's manifest (with `folder` as the output folder) and icon, plus the
+    command-line program and the app's _internal folder under server/. Stored, not compressed: quick, and Claude
+    Desktop unpacks it anyway."""
+    import json
+
+    m = json.loads(manifest.read_text(encoding="utf-8"))
+    m["user_config"]["output_folder"]["default"] = str(folder)
+    entry = m["server"]["entry_point"]  # server/floorplan-cad.exe
+    program = _template_program(manifest)
+    internal = manifest.parent.parent  # <app>/_internal
+    server = entry.rsplit("/", 1)[0]
+    tmp = out.with_suffix(".part")
+    n = 0
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("manifest.json", json.dumps(m, indent=2), compress_type=zipfile.ZIP_DEFLATED)
+        icon = manifest.parent / "icon.png"
+        if icon.is_file():
+            z.write(icon, "icon.png")
+        z.write(program, entry)
+        for f in sorted(internal.rglob("*")):
+            rel = f.relative_to(internal).as_posix()
+            if f.is_file() and not rel.startswith(_SKIP):
+                z.write(f, f"{server}/_internal/{rel}")
+                n += 1
+    os.replace(tmp, out)
+    print(f"[claude_ext] built {out} from the app's files: {n + 1} files, {out.stat().st_size / 1e6:.0f} MB",
+          file=sys.stderr, flush=True)
+    return out
+
+
+BY_HAND = "In Claude Desktop open Settings, then Extensions, and drag this file onto that page (or use the Extensions menu, Install Extension, and pick it)"
 
 
 def install(folder: str | Path) -> dict:
