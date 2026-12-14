@@ -319,3 +319,15 @@ def test_a_3d_dxf_is_pictured_in_3d(tmp_path, monkeypatch):
     pic3d, flat_pic = LIB.picture(solid), LIB.picture(solid, "bw")  # the 3D picture, and the old flat drawing
     assert pic3d.exists() and flat_pic.exists() and pic3d != flat_pic
     assert LIB.picture(flat) == LIB.picture(flat, "color")  # a 2D drawing is still drawn flat
+    # the DXF itself opens in the orbitable viewer: its own parts and colours, nothing from the plan
+    from floorplan.viewer import dxf_model_json, dxf_viewer_page
+
+    mj = dxf_model_json(solid)
+    assert mj["from_file"] == "cube-3d.dxf" and len(mj["parts"]) == len(model.parts) and not mj["rooms"]
+    assert {"wall", "door"} <= {p["kind"] for p in mj["parts"]}
+    assert "cube-3d.dxf" in dxf_viewer_page(solid, inline_engine=False) and dxf_viewer_page(flat) is None
+    # the app's pages get a 2D drawing and a plan as SVG, sharp at any size; Claude's view_file still gets a PNG
+    for f in (flat, tmp_path / "cube.json"):
+        svg = LIB.picture(f, vector=True)
+        assert svg.suffix == ".svg" and "<svg" in svg.read_text(encoding="utf-8")[:2000]
+        assert LIB.picture(f).suffix == ".png"

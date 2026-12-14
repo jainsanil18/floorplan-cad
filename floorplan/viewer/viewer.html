@@ -79,16 +79,20 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const S = M.storeys, multi = S.length > 1;
 const FT = M.units === 'ft', FTIN = m => { const t = Math.round(m / 0.0254), f = Math.floor(t / 12); return `${f}'-${t - f * 12}"`; };
 const LEN = m => FT ? FTIN(m) : `${m.toFixed(2)} m`, AREA1 = m2 => FT ? `${Math.round(m2 * 10.7639)} sq ft` : `${m2.toFixed(1)} m²`;
-const figs = FT ? [[Math.round(M.carpet_m2 * 10.7639), 'sq ft carpet area'], [Math.round(M.built_m2 * 10.7639), 'sq ft built-up'], [M.rooms.length, 'rooms']]
+const FILE = M.from_file;  // a 3D DXF opened as it is: its parts and layers, no plan behind it
+const figs = FILE ? [[M.parts.length, '3D parts'], [new Set(M.parts.map(p => p.layer)).size, 'layers'], [LEN(M.height), 'high']]
+  : FT ? [[Math.round(M.carpet_m2 * 10.7639), 'sq ft carpet area'], [Math.round(M.built_m2 * 10.7639), 'sq ft built-up'], [M.rooms.length, 'rooms']]
   : [[M.carpet_m2.toFixed(1), 'm² carpet area'], [M.built_m2.toFixed(1), 'm² built-up'], [M.rooms.length, 'rooms']];
 if (multi) figs.push([S.length, 'storeys']);
 $('figs').innerHTML = figs.map(([v, l]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('');
-$('sub').textContent = multi
+$('sub').textContent = FILE ? `3D model read from the CAD file ${FILE}, in its own colours`
+  : multi
   ? `3D model built from the floor plan · ${S.length} storeys${M.stairs ? ` · ${M.stairs} stair${M.stairs > 1 ? 's' : ''}` : ''} · rules: ${M.rules}`
   : `3D model built from the floor plan · walls ${LEN(S[0].wall_height)} · rules: ${M.rules}`;
 const maxA = Math.max(...M.rooms.map(r => r.area_m2), 1);
 const order = M.rooms.map((r, i) => i).sort((a, b) => (M.rooms[a].storey - M.rooms[b].storey) || (M.rooms[b].area_m2 - M.rooms[a].area_m2));
 $('rooms').innerHTML = order.map((i, k) => { const r = M.rooms[i]; const head = multi && (k === 0 || M.rooms[order[k - 1]].storey !== r.storey) ? `<li class="fl">${esc(S.find(s => s.index === r.storey)?.name ?? '')}</li>` : ''; return `${head}<li><button data-i="${i}" aria-pressed="false"><span class="sw" style="background:rgb(${r.color.slice(0,3).join(',')})"></span><span><span class="rn">${esc(r.name)}</span><span class="bar"><i style="width:${(100 * r.area_m2 / maxA).toFixed(1)}%"></i></span></span><span class="ra">${AREA1(r.area_m2)}</span></button></li>`; }).join('');
+if (!M.rooms.length) $('rooms').parentElement.hidden = true;  // a CAD file has no rooms to list
 
 let THREE;
 try {
@@ -274,7 +278,7 @@ let touched = false;
 let anim = null, dirty = true;
 const show = {labels: true, doors: true, glass: true, furniture: true, shadows: true};
 const floorCut = s => s.elevation + Math.min(1.6, s.wall_height);
-let cut = floorCut(S[0]), selected = -1;
+let cut = FILE ? H : floorCut(S[0]), selected = -1;  // a CAD file opens whole; a plan opens cut like a dollhouse
 
 const camKey = 'floorplan-cam:' + M.name;
 if (M.keep_camera) {

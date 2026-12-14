@@ -799,6 +799,6 @@ def drawing_picture(path: str | Path, out: str | Path, plan: Plan | None = None,
     ax.axis("off")
     fig.suptitle(title, fontsize=10)
     out = Path(out)
-    fig.savefig(out)
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.15)  # .svg or .png by the name; no wide white margins
     plt.close(fig)
     return out

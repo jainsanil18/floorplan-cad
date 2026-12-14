@@ -96,7 +96,7 @@ async function main() {
   if (d.kind === 'plan' && d.rooms) {
     const furn = Object.values(d.furniture || {}).reduce((a, b) => a + b, 0);
     h += `<div class="stats">${stat(d.rooms.length, 'rooms')}${stat(AREA(d.carpet_area_m2), 'carpet area')}${stat(d.storeys.length, d.storeys.length === 1 ? 'storey' : 'storeys')}${stat(d.doors, 'doors')}${stat(d.openings, 'openings')}${stat(d.windows, 'windows')}${stat(d.stairs, 'stairs')}${stat(furn, 'furniture')}${stat(d.errors.length, 'rule errors')}${stat(d.warnings.length, 'warnings')}</div>`;
-    h += `<div class="views">${pic('Plan', 'what AutoCAD will show')}${live3d(path, 'drag to orbit · cut slider')}</div><div class="cols"><div><h2>Rooms</h2><table><thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Clear area</th></tr></thead><tbody>${d.rooms.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.type)}</td><td class="n">${r.storey}</td><td class="n">${AREA(r.clear_area_m2)}</td></tr>`).join('')}</tbody></table></div><div>`;
+    h += `<div class="views">${pic('Plan', 'what AutoCAD will show', '&fmt=svg')}${live3d(path, 'drag to orbit · cut slider')}</div><div class="cols"><div><h2>Rooms</h2><table><thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Clear area</th></tr></thead><tbody>${d.rooms.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.type)}</td><td class="n">${r.storey}</td><td class="n">${AREA(r.clear_area_m2)}</td></tr>`).join('')}</tbody></table></div><div>`;
     h += `<h2>Rule check</h2>${d.errors.length + d.warnings.length ? `<ul class="issues">${d.errors.map(e => `<li class="e">${esc(e)}</li>`).join('')}${d.warnings.map(w => `<li class="w">${esc(w)}</li>`).join('')}</ul>` : '<p class="note">Every rule passes.</p>'}`;
     if (furn) h += `<h2>Furniture</h2>${kv(Object.fromEntries(Object.entries(d.furniture).map(([k, v]) => [title(k), v])))}`;
     h += `</div></div>`;
@@ -104,9 +104,9 @@ async function main() {
     h += `<div class="stats">${stat(d.units ?? '?', 'units')}${stat(d.entities ?? '?', 'objects')}${d.extents ? stat(d.extents.join(' × '), 'size in drawing units') : ''}</div>`;
     if (d.three_d) {  // a 3D DXF (MESH parts): pictured in 3D; flat from above it's only a tangle of triangle edges
       h += `<p class="note">A 3D model as a CAD file: ${d.solids} 3D parts, on layers by kind. In AutoCAD or BricsCAD it opens in top view; choose View → SW Isometric and a shaded visual style to see it in 3D.</p>`;
-      h += `<div class="views">${pic('3D', 'its 3D parts, shaded', '&view=dollhouse')}${d.made_from_plan ? live3d(d.made_from_plan, 'the plan it was made from · drag to orbit') : ''}</div>`;
+      h += `<div class="views"><section class="view tall"><header>3D<span>the file itself · drag to orbit · scroll to zoom</span></header><iframe title="3D view of the CAD file" src="/viewer?dxf=${enc(path)}"></iframe></section></div>`;
     } else
-    h += d.note ? `<p class="note">${esc(d.note)}</p>` : `<div class="views"><section class="view"><header>Drawing<span class="seg" role="group" aria-label="Colours"><button data-dxf="" aria-pressed="true">Colour</button><button data-dxf="bw" aria-pressed="false">Black and white</button></span></header><img id="dxfpic" alt="The drawing" src="/api/file/picture?path=${enc(path)}"></section></div>`;
+    h += d.note ? `<p class="note">${esc(d.note)}</p>` : `<div class="views"><section class="view"><header>Drawing<span class="seg" role="group" aria-label="Colours"><button data-dxf="" aria-pressed="true">Colour</button><button data-dxf="bw" aria-pressed="false">Black and white</button></span></header><img id="dxfpic" alt="The drawing" src="/api/file/picture?path=${enc(path)}&fmt=svg"></section></div>`;
     if (d.layers) h += `<h2>Layers</h2>${kv(d.layers)}`;
     if (d.made_from_plan) h += `<p class="note">Made from <a href="/file?path=${enc(d.made_from_plan)}">${esc(d.made_from_plan)}</a>.</p>`;
   } else if (d.kind === 'picture') {
@@ -129,7 +129,7 @@ async function main() {
     const v = e.target.closest('[data-dxf]');
     if (v) {  // the drawing in its own colours, or black lines on white
       for (const x of document.querySelectorAll('[data-dxf]')) x.setAttribute('aria-pressed', x === v);
-      $('dxfpic').src = `/api/file/picture?path=${enc(path)}${v.dataset.dxf ? '&view=' + v.dataset.dxf : ''}`;
+      $('dxfpic').src = `/api/file/picture?path=${enc(path)}&fmt=svg${v.dataset.dxf ? '&view=' + v.dataset.dxf : ''}`;
       return;
     }
     const b = e.target.closest('[data-act]'); if (!b) return;

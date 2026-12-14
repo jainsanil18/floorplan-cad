@@ -379,6 +379,14 @@ def make_handler(studio: Studio, port_ref: list):
                     page = (HERE / "studio.html").read_bytes()
                     return self._send(200, page, "text/html; charset=utf-8")
                 q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                if url.path == "/viewer" and q.get("dxf"):  # a 3D DXF itself, orbitable like the HTML viewer
+                    from ..viewer import dxf_viewer_page
+
+                    with studio.lock:
+                        page = dxf_viewer_page(LIB.resolve(q["dxf"]), studio.rules().get("units", "m"))
+                    if page is None:
+                        return self._send(404, b"this DXF has no 3D parts", "text/plain")
+                    return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
                 if url.path == "/viewer":
                     with studio.lock:
                         return self._send(200, studio.viewer(q.get("plan")).encode("utf-8"), "text/html; charset=utf-8")
@@ -398,10 +406,10 @@ def make_handler(studio: Studio, port_ref: list):
                         return self._json(LIB.describe(LIB.resolve(q["path"])))
                 if url.path == "/api/file/picture":
                     with studio.lock:
-                        pic = LIB.picture(LIB.resolve(q["path"]), q.get("view", "dollhouse"))
+                        pic = LIB.picture(LIB.resolve(q["path"]), q.get("view", "dollhouse"), vector=q.get("fmt") == "svg")
                     if pic is None:
                         return self._send(404, b"no picture for this file", "text/plain")
-                    ctype = "image/jpeg" if pic.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+                    ctype = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml"}.get(pic.suffix.lower(), "image/png")
                     return self._send(200, pic.read_bytes(), ctype)
                 if url.path == "/raw":
                     p = LIB.resolve(q["path"])

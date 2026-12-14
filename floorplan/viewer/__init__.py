@@ -115,6 +115,46 @@ def viewer_page(plan: Plan, rules: dict, inline_engine: bool = True, rules_name:
     return page.replace("__TITLE__", html.escape(plan.name)).replace("__MODEL_JSON__", data).replace("__THREE_B64__", engine)
 
 
+def dxf_model_json(path: str | Path, units: str = "m") -> dict | None:
+    """A 3D DXF (MESH parts, as export_3d and "Download 3D as CAD" write them) for the viewer: the file's own parts,
+    layers and colours, nothing taken from a plan. None when the DXF holds no 3D parts."""
+    from .. import library as LIB
+
+    p = Path(path)
+    m = LIB.dxf_model(p)
+    if m is None:
+        return None
+    lo, hi = m.bounds
+    empty = _to_three(np.zeros((0, 3, 3)))
+
+    def kind(layer: str) -> str:  # 3D-WALL, 3D-FIRST-FLOOR-GLASS -> wall, glass (decides clipping and shadows)
+        return layer.rsplit("-", 1)[-1].lower() or "part"
+
+    return {
+        "name": p.stem, "from_file": p.name, "rules": "", "units": units,
+        "height": float(hi[2]) / 1000, "door_height": 1e9,
+        "bounds": [[lo[0] / 1000, lo[2] / 1000, -hi[1] / 1000], [hi[0] / 1000, hi[2] / 1000, -lo[1] / 1000]],
+        "carpet_m2": 0, "built_m2": 0, "stairs": 0, "stair_grids": [], "rooms": [],
+        "storeys": [{"index": 0, "name": "", "elevation": float(lo[2]) / 1000, "wall_height": float(hi[2] - lo[2]) / 1000,
+                     "caps": {"cut": empty, "solid": empty}}],
+        "materials": {}, "finishes": {}, "slots": {},  # no finishes: every part keeps the file's own colour
+        "parts": [{"name": pt.name, "kind": kind(pt.name), "layer": pt.name, "rgba": list(pt.rgba), "fallback": list(pt.rgba),
+                   "room": None, "rtype": None, "storey": 0, "pos": _to_three(pt.mesh.triangles)} for pt in m.parts],
+        "cap_rgba": [90, 90, 90, 255],
+    }
+
+
+def dxf_viewer_page(path: str | Path, units: str = "m", inline_engine: bool = True) -> str | None:
+    """The orbitable viewer for a 3D DXF itself, like the HTML viewer export."""
+    model = dxf_model_json(path, units)
+    if model is None:
+        return None
+    data = json.dumps(model, separators=(",", ":")).replace("</", "<\\/")
+    engine = base64.b64encode((HERE / "three.module.min.js").read_bytes()).decode() if inline_engine else ""
+    page = (HERE / "viewer.html").read_text(encoding="utf-8")
+    return page.replace("__TITLE__", html.escape(Path(path).name)).replace("__MODEL_JSON__", data).replace("__THREE_B64__", engine)
+
+
 def export_html(plan: Plan, rules: dict, path: str | Path, inline_engine: bool = True, rules_name: str = "defaults") -> Path:
     page = viewer_page(plan, rules, inline_engine, rules_name)
     out = Path(path)

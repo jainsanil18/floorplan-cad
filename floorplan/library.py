@@ -324,17 +324,18 @@ _DESCRIBE = {"plan": _plan, "drawing": _drawing, "BIM model": _ifc, "3D model": 
 
 # ---- a picture of each file ----------------------------------------------------------------------
 
-def _cache(p: Path, tag: str) -> Path:
+def _cache(p: Path, tag: str, ext: str = ".png") -> Path:
     st = p.stat()
     h = hashlib.sha1(f"{p}|{st.st_mtime_ns}|{st.st_size}|{tag}".encode()).hexdigest()[:16]
     d = studio_dir() / "cache"
     d.mkdir(parents=True, exist_ok=True)
-    return d / f"{h}.png"
+    return d / f"{h}{ext}"
 
 
-def picture(p: Path, view: str = "dollhouse", three_d: bool = False) -> Path | None:
+def picture(p: Path, view: str = "dollhouse", three_d: bool = False, vector: bool = False) -> Path | None:
     """A PNG that shows the file: the plan drawn (or in 3D), a CAD drawing rendered, a 3D file's plan in 3D,
-    a picture itself."""
+    a picture itself. vector=True draws a 2D drawing or plan as SVG instead, sharp at any size (the app's pages;
+    Claude's view_file needs a PNG)."""
     k = kind_of(p)
     if k == "picture":
         return p
@@ -352,7 +353,7 @@ def picture(p: Path, view: str = "dollhouse", three_d: bool = False) -> Path | N
                 render3d(model, out, view=view, title=p.stem, labels=False)
             return out
         style = "bw" if view == "bw" else "color"  # the file's own colours, or black lines on white
-        out = _cache(p, f"dxf-{style}")
+        out = _cache(p, f"dxf2-{style}", ".svg" if vector else ".png")  # dxf2: cropped tight
         if not out.exists():
             from .importer import drawing_picture
 
@@ -366,7 +367,7 @@ def picture(p: Path, view: str = "dollhouse", three_d: bool = False) -> Path | N
 
     plan, rules = Plan.load(plan_file), load_rules()
     if k == "plan" and not three_d:
-        out = _cache(plan_file, f"2d-{rules.get('units', 'm')}")  # labels follow the units
+        out = _cache(plan_file, f"2d-{rules.get('units', 'm')}", ".svg" if vector else ".png")  # labels follow the units
         if not out.exists():
             from .export import render_png
 
