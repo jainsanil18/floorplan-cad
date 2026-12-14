@@ -18,6 +18,22 @@ from .model import (
 from .furniture import plan_lines
 from .stairs import openings_above, stair_geoms
 
+DEFAULT_LABEL = "{NAME}\n{AREA:.1f} m²\n{W:.2f} x {D:.2f}"
+FEET_LABEL = "{NAME}\n{AREA_SQFT:.0f} sq ft\n{W_FTIN} x {D_FTIN}"
+MM_PER_INCH = 25.4
+
+
+def ftin(mm: float) -> str:
+    """A length in feet and inches, the way architects write it: 12'-6\"."""
+    inches = round(abs(mm) / MM_PER_INCH)
+    ft, inch = divmod(inches, 12)
+    return f"{'-' if mm < 0 else ''}{ft}'-{inch}\""
+
+
+def feet(rules: dict) -> bool:
+    return rules.get("units") == "ft"
+
+
 def _setup_layers(doc, rules: dict) -> dict[str, str]:
     names = {}
     for key, spec in rules["layers"].items():
@@ -51,8 +67,12 @@ def _label_text(plan: Plan, room, rules: dict) -> str:
     w, d = clear_size(plan, room, rules)
     area = clear_area_m2(plan, room, rules)
     name = room.name.upper() if rules["labels"].get("uppercase_name", True) else room.name
-    text = rules["labels"]["format"].format(
-        NAME=name, TYPE=room.type, AREA=area, AREA_SQFT=area * 10.7639, W=w / 1000, D=d / 1000
+    fmt = rules["labels"]["format"]
+    if feet(rules) and fmt == DEFAULT_LABEL:  # the stock label, in feet and inches
+        fmt = FEET_LABEL
+    text = fmt.format(
+        NAME=name, TYPE=room.type, AREA=area, AREA_SQFT=area * 10.7639, W=w / 1000, D=d / 1000,
+        W_FTIN=ftin(w), D_FTIN=ftin(d), W_MM=w, D_MM=d,
     )
     return text
 
@@ -250,12 +270,16 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         xs = sorted({round(v, 1) for r in plan.rooms for v in (r.x, r.x2)})
         ys = sorted({round(v, 1) for r in plan.rooms for v in (r.y, r.y2)})
 
+        text = (lambda a, b: ftin(b - a)) if feet(rules) else (lambda a, b: "<>")
+
         def hdim(xa, xb, y_line):
-            d = msp.add_linear_dim(base=(xa, y_line), p1=(xa, y1 - ext / 2), p2=(xb, y1 - ext / 2), dimstyle="PLAN", dxfattribs={"layer": L["dims"]})
+            d = msp.add_linear_dim(base=(xa, y_line), p1=(xa, y1 - ext / 2), p2=(xb, y1 - ext / 2), text=text(xa, xb),
+                                   dimstyle="PLAN", dxfattribs={"layer": L["dims"]})
             d.render()
 
         def vdim(ya, yb, x_line):
-            d = msp.add_linear_dim(base=(x_line, ya), p1=(x1 - ext / 2, ya), p2=(x1 - ext / 2, yb), angle=90, dimstyle="PLAN", dxfattribs={"layer": L["dims"]})
+            d = msp.add_linear_dim(base=(x_line, ya), p1=(x1 - ext / 2, ya), p2=(x1 - ext / 2, yb), angle=90, text=text(ya, yb),
+                                   dimstyle="PLAN", dxfattribs={"layer": L["dims"]})
             d.render()
 
         for a, b in zip(xs, xs[1:]):
@@ -274,8 +298,11 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
             built = sum(p.area for p in polys(unary_union([box(r.x, r.y, r.x2, r.y2) for r in plan.rooms]).buffer(ext / 2, join_style="mitre"))) / 1e6
             lines = [
                 plan.name.upper() if single else f"{plan.name.upper()} · {storey_name(whole, storey).upper()}",
-                f"SCALE 1:{scale}   ·   DIMENSIONS IN MM TO WALL CENTRELINES   ·   AREAS ARE CLEAR (CARPET) AREAS",
-                f"CARPET AREA {carpet:.1f} m² ({carpet * 10.7639:.0f} sq ft)   ·   BUILT-UP AREA {built:.1f} m² ({built * 10.7639:.0f} sq ft)   ·   {dt.date.today():%d %b %Y}",
+                f"SCALE 1:{scale}   ·   DIMENSIONS IN {'FT-IN' if feet(rules) else 'MM'} TO WALL CENTRELINES   ·   AREAS ARE CLEAR (CARPET) AREAS",
+                (f"CARPET AREA {carpet * 10.7639:.0f} sq ft ({carpet:.1f} m²)   ·   BUILT-UP AREA {built * 10.7639:.0f} sq ft ({built:.1f} m²)"
+                 if feet(rules) else
+                 f"CARPET AREA {carpet:.1f} m² ({carpet * 10.7639:.0f} sq ft)   ·   BUILT-UP AREA {built:.1f} m² ({built * 10.7639:.0f} sq ft)")
+                + f"   ·   {dt.date.today():%d %b %Y}",
             ]
             th = rules["text"]["title_height_mm"] * scale
             ty = y1 - first - 2 * gap - th
@@ -285,10 +312,36 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
             mt.set_location((x1 - first - gap, ty - th * 1.6), attachment_point=1)
 
 
+def to_inches(doc) -> None:
+    """Make a millimetre drawing an inch one, for people who work in feet: everything in model space is scaled by
+    1/25.4 and the header says inches with architectural units (so AutoCAD measures 12'-6"). Dimensions are turned
+    into plain lines and text first, because their own style is in millimetres."""
+    from ezdxf.math import Matrix44
+
+    msp = doc.modelspace()
+    for d in list(msp.query("DIMENSION")):
+        d.explode()
+    m = Matrix44.scale(1 / MM_PER_INCH)
+    for e in list(msp):
+        e.transform(m)
+    doc.units = units.IN
+    doc.header["$INSUNITS"] = 1
+    doc.header["$MEASUREMENT"] = 0
+    doc.header["$LUNITS"] = 4  # architectural: feet and inches
+    doc.header["$LTSCALE"] = doc.header.get("$LTSCALE", 1) / MM_PER_INCH
+
+
+def build_dxf_for_export(plan: Plan, rules: dict):
+    doc = build_dxf(plan, rules)
+    if feet(rules):
+        to_inches(doc)
+    return doc
+
+
 def export_dxf(plan: Plan, rules: dict, path: str | Path) -> Path:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    build_dxf(plan, rules).saveas(p)
+    build_dxf_for_export(plan, rules).saveas(p)
     return p
 
 
@@ -300,7 +353,7 @@ def export_dwg(plan: Plan, rules: dict, path: str | Path) -> Path:
         raise RuntimeError("DWG export needs the free ODA File Converter installed; DXF export works without it")
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    odafc.export_dwg(build_dxf(plan, rules), str(p), version="R2018", replace=True)
+    odafc.export_dwg(build_dxf_for_export(plan, rules), str(p), version="R2018", replace=True)
     return p
 
 

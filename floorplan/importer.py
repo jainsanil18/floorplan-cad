@@ -736,9 +736,24 @@ def _import_outlines(path: str | Path, rules: dict, layer: str | None, units: st
     return plan, report
 
 
-def drawing_picture(path: str | Path, out: str | Path, plan: Plan | None = None, report: dict | None = None, dpi: int = 110) -> Path:
+FILLS = ("HATCH", "SOLID", "MPOLYGON", "TRACE")
+
+
+def _black_and_white(entity, props) -> None:
+    """Black lines on white paper: every line and text black, dark fills (wall poché) black, light fills (room
+    colours) left out. Before this, everything was painted black, so filled rooms came out as black blocks."""
+    if entity.dxftype() in FILLS and props.luminance > 0.35:
+        props.is_visible = False
+    else:
+        props.color = "#000000"
+
+
+def drawing_picture(path: str | Path, out: str | Path, plan: Plan | None = None, report: dict | None = None,
+                    dpi: int = 110, style: str | None = None) -> Path:
     """Draw the DXF as it is, cropped to the building, with the rooms the import found outlined in red on top,
-    so the result can be checked against the original by eye."""
+    so the result can be checked against the original by eye. style "color" uses the file's own colours on white
+    (as AutoCAD shows it on a white background); "bw" is black lines on white. The import check uses "bw", so the
+    red outlines stand out whatever colours the architect used."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -753,8 +768,12 @@ def drawing_picture(path: str | Path, out: str | Path, plan: Plan | None = None,
     path, doc = _read_doc(path)
     fig = plt.figure(figsize=(10, 10), dpi=dpi)
     ax = fig.add_axes([0.02, 0.02, 0.96, 0.9])
-    cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.BLACK)
-    Frontend(RenderContext(doc), MatplotlibBackend(ax), config=cfg).draw_layout(doc.modelspace(), finalize=True)
+    style = style or ("bw" if plan is not None else "color")
+    cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.COLOR)
+    front = Frontend(RenderContext(doc), MatplotlibBackend(ax), config=cfg)
+    if style == "bw":
+        front.push_property_override_function(_black_and_white)
+    front.draw_layout(doc.modelspace(), finalize=True)
     title = path.name
     if plan is not None and report and report.get("scale_mm_per_unit") and report.get("moved_by_mm"):
         k = report["scale_mm_per_unit"]

@@ -279,6 +279,7 @@ def test_windows_without_an_mcpb_handler_offers_the_file(tmp_path, monkeypatch):
     started = []
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(os, "startfile", started.append, raising=False)
+    monkeypatch.setattr(claude_ext, "claude_launcher", lambda: None)  # no Claude Desktop found
 
     monkeypatch.setattr(claude_ext, "has_handler", lambda ext=".mcpb": False)
     r = claude_ext.install(tmp_path / "Plans")
@@ -295,6 +296,47 @@ def test_windows_without_an_mcpb_handler_offers_the_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "startfile", refuse, raising=False)
     assert not claude_ext.install(tmp_path / "Plans")["opened"]  # opening failed: still offers the file
+
+
+def test_windows_hands_the_file_to_claude_desktops_launcher(tmp_path, monkeypatch):
+    """Claude Desktop from the Microsoft Store registers no .mcpb handler, only its claude-desktop.exe launcher,
+    which takes the file on its command line and shows the install box (the running Claude gets it). The app
+    uses the launcher first, and never brings up Windows' 'Open with' box."""
+    import os
+    import subprocess
+    import sys
+
+    from floorplan import claude_ext
+
+    _fake_extension(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "platform", "win32")
+    local = tmp_path / "Local"
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    assert claude_ext.claude_launcher() is None  # no Claude Desktop
+    old = local / "AnthropicClaude" / "claude.exe"  # the older installer
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"")
+    assert claude_ext.claude_launcher() == old
+    store = local / "Microsoft" / "WindowsApps" / "claude-desktop.exe"  # the Microsoft Store version
+    store.parent.mkdir(parents=True)
+    store.write_bytes(b"")
+    assert claude_ext.claude_launcher() == store
+
+    started, launched = [], []
+    monkeypatch.setattr(os, "startfile", started.append, raising=False)
+    monkeypatch.setattr(claude_ext, "has_handler", lambda ext=".mcpb": False)
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: launched.append(cmd))
+    r = claude_ext.install(tmp_path / "Plans")
+    assert r["opened"] and "Click Install" in r["message"] and not started
+    assert launched == [[str(store), r["file"]]]
+
+    def broken(cmd, **kw):
+        raise OSError("blocked")
+
+    monkeypatch.setattr(subprocess, "Popen", broken)  # the launcher fails: the file handler, if any, is next
+    monkeypatch.setattr(claude_ext, "has_handler", lambda ext=".mcpb": True)
+    r = claude_ext.install(tmp_path / "Plans")
+    assert r["opened"] and started == [r["file"]]
 
 
 def test_the_windows_app_builds_the_extension_from_its_own_files(tmp_path, monkeypatch):
@@ -345,6 +387,25 @@ def test_the_windows_app_builds_the_extension_from_its_own_files(tmp_path, monke
     assert claude_ext.bundled() is None
 
 
+def test_the_studio_never_shares_a_port_with_another_copy():
+    """A second copy must not bind the port a running copy listens on (on Windows SO_REUSEADDR would let it, and
+    requests would reach either copy): it gets 'address in use' and start() falls back to a free port."""
+    import socket
+    from http.server import BaseHTTPRequestHandler
+
+    from floorplan import studio as S
+
+    other = socket.socket()
+    other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # like a running copy built on the plain server
+    other.bind(("127.0.0.1", 0))
+    other.listen()
+    try:
+        with pytest.raises(OSError):
+            S._Server(("127.0.0.1", other.getsockname()[1]), BaseHTTPRequestHandler)
+    finally:
+        other.close()
+
+
 def test_has_handler_answers_on_this_platform():
     from floorplan import claude_ext
 
@@ -359,6 +420,7 @@ def test_studio_shows_the_extension_file(plans, studio, tmp_path, monkeypatch):
     _fake_extension(tmp_path, monkeypatch)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(claude_ext, "has_handler", lambda ext=".mcpb": False)
+    monkeypatch.setattr(claude_ext, "claude_launcher", lambda: None)
     revealed = []
     monkeypatch.setattr(S, "_reveal_file", revealed.append)
     url = S.start(None, open_browser=False)

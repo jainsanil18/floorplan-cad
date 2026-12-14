@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 import functools
+import os
+import sys
 import urllib.parse
 
 from mcp.server.mcpserver import Image, MCPServer
@@ -95,6 +97,11 @@ Rules, materials and the Studio:
 
 mcp = MCPServer("floorplan-cad", instructions=INSTRUCTIONS)
 S = PlanSession()
+if os.environ.get("FLOORPLAN_PLAN"):  # the app's Claude panel: carry on with the plan the chat was working on
+    try:
+        S.open_plan(os.environ["FLOORPLAN_PLAN"])
+    except Exception as e:  # noqa: BLE001 -- a broken file must not stop the tools from starting
+        print(f"[server] could not open {os.environ['FLOORPLAN_PLAN']}: {e}", file=sys.stderr)
 
 
 def tool(fn):

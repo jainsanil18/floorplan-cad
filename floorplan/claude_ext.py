@@ -142,6 +142,42 @@ def _build_from_template(manifest: Path, folder: str | Path, out: Path) -> Path:
     return out
 
 
+def claude_launcher() -> Path | None:
+    """Claude Desktop's program on Windows, which takes an extension file on its command line and shows its install
+    box (also when Claude is already running: the running copy gets the file). The Microsoft Store version registers
+    no handler for .mcpb files, only this launcher alias; the older installer puts Claude under AnthropicClaude."""
+    if sys.platform != "win32":
+        return None
+    local = os.environ.get("LOCALAPPDATA", "")
+    for p in (Path(local, "Microsoft", "WindowsApps", "claude-desktop.exe"), Path(local, "AnthropicClaude", "claude.exe")):
+        if local and p.exists():
+            return p
+    return None
+
+
+def _open_with_claude(f: Path) -> bool:
+    """Hand `f` to Claude Desktop on Windows. True when something took it."""
+    exe = claude_launcher()
+    if exe is not None:
+        try:
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            subprocess.Popen([str(exe), str(f)], creationflags=flags, close_fds=True,  # noqa: S603
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print(f"[claude_ext] handed {f.name} to {exe}", file=sys.stderr, flush=True)
+            return True
+        except OSError as e:
+            print(f"[claude_ext] could not start {exe}: {e}", file=sys.stderr, flush=True)
+    if has_handler(".mcpb"):
+        try:
+            os.startfile(str(f))  # noqa: S606  (.mcpb files open with Claude Desktop)
+            print(f"[claude_ext] opened {f.name} with its file handler", file=sys.stderr, flush=True)
+            return True
+        except OSError as e:
+            print(f"[claude_ext] the .mcpb handler failed: {e}", file=sys.stderr, flush=True)
+    print("[claude_ext] no Claude Desktop launcher or .mcpb handler found", file=sys.stderr, flush=True)
+    return False
+
+
 BY_HAND = "In Claude Desktop open Settings, then Extensions, and drag this file onto that page (or use the Extensions menu, Install Extension, and pick it)"
 
 
@@ -161,17 +197,12 @@ def install(folder: str | Path) -> dict:
             raise RuntimeError("Claude Desktop isn't installed on this Mac. Get it from https://claude.ai/download, "
                                "open it once, then try again.")
     elif sys.platform == "win32":
-        opened = has_handler(".mcpb")
-        if opened:
-            try:
-                os.startfile(str(f))  # noqa: S606  (.mcpb files open with Claude Desktop)
-            except OSError:
-                opened = False
+        opened = _open_with_claude(f)
     else:
         subprocess.Popen(["xdg-open", str(f)])  # noqa: S603, S607
     if not opened:
-        message = (f"Windows doesn't know which app opens Claude extensions (.mcpb), so {verb} it by hand. {BY_HAND}. "
-                   "No Claude Desktop yet? Get it from https://claude.ai/download.")
+        message = (f"Couldn't find Claude Desktop on this PC, so {verb} the extension by hand. {BY_HAND}. "
+                   "No Claude Desktop yet? Get it from https://claude.ai/download, open it once, then press this again.")
     else:
         message = (f"Claude Desktop is showing the box to {verb} Floorplan CAD. Click {verb.capitalize()}"
                    f"{'' if st['installed'] else f'; the plans folder is already set to {folder}'}.")

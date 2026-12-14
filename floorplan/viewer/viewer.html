@@ -77,15 +77,18 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // --- side panel (works before the engine loads) ---------------------------------
 const S = M.storeys, multi = S.length > 1;
-const figs = [[M.carpet_m2.toFixed(1), 'm² carpet area'], [M.built_m2.toFixed(1), 'm² built-up'], [M.rooms.length, 'rooms']];
+const FT = M.units === 'ft', FTIN = m => { const t = Math.round(m / 0.0254), f = Math.floor(t / 12); return `${f}'-${t - f * 12}"`; };
+const LEN = m => FT ? FTIN(m) : `${m.toFixed(2)} m`, AREA1 = m2 => FT ? `${Math.round(m2 * 10.7639)} sq ft` : `${m2.toFixed(1)} m²`;
+const figs = FT ? [[Math.round(M.carpet_m2 * 10.7639), 'sq ft carpet area'], [Math.round(M.built_m2 * 10.7639), 'sq ft built-up'], [M.rooms.length, 'rooms']]
+  : [[M.carpet_m2.toFixed(1), 'm² carpet area'], [M.built_m2.toFixed(1), 'm² built-up'], [M.rooms.length, 'rooms']];
 if (multi) figs.push([S.length, 'storeys']);
 $('figs').innerHTML = figs.map(([v, l]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('');
 $('sub').textContent = multi
   ? `3D model built from the floor plan · ${S.length} storeys${M.stairs ? ` · ${M.stairs} stair${M.stairs > 1 ? 's' : ''}` : ''} · rules: ${M.rules}`
-  : `3D model built from the floor plan · walls ${S[0].wall_height.toFixed(2)} m · rules: ${M.rules}`;
+  : `3D model built from the floor plan · walls ${LEN(S[0].wall_height)} · rules: ${M.rules}`;
 const maxA = Math.max(...M.rooms.map(r => r.area_m2), 1);
 const order = M.rooms.map((r, i) => i).sort((a, b) => (M.rooms[a].storey - M.rooms[b].storey) || (M.rooms[b].area_m2 - M.rooms[a].area_m2));
-$('rooms').innerHTML = order.map((i, k) => { const r = M.rooms[i]; const head = multi && (k === 0 || M.rooms[order[k - 1]].storey !== r.storey) ? `<li class="fl">${esc(S.find(s => s.index === r.storey)?.name ?? '')}</li>` : ''; return `${head}<li><button data-i="${i}" aria-pressed="false"><span class="sw" style="background:rgb(${r.color.slice(0,3).join(',')})"></span><span><span class="rn">${esc(r.name)}</span><span class="bar"><i style="width:${(100 * r.area_m2 / maxA).toFixed(1)}%"></i></span></span><span class="ra">${r.area_m2.toFixed(1)} m²</span></button></li>`; }).join('');
+$('rooms').innerHTML = order.map((i, k) => { const r = M.rooms[i]; const head = multi && (k === 0 || M.rooms[order[k - 1]].storey !== r.storey) ? `<li class="fl">${esc(S.find(s => s.index === r.storey)?.name ?? '')}</li>` : ''; return `${head}<li><button data-i="${i}" aria-pressed="false"><span class="sw" style="background:rgb(${r.color.slice(0,3).join(',')})"></span><span><span class="rn">${esc(r.name)}</span><span class="bar"><i style="width:${(100 * r.area_m2 / maxA).toFixed(1)}%"></i></span></span><span class="ra">${AREA1(r.area_m2)}</span></button></li>`; }).join('');
 
 let THREE;
 try {
@@ -251,7 +254,7 @@ scene.add(ground);
 const tags = M.rooms.map(r => {
   const d = document.createElement('div');
   d.className = 'tag';
-  d.innerHTML = `<b>${esc(r.name)}</b>${r.area_m2.toFixed(1)} m²`;
+  d.innerHTML = `<b>${esc(r.name)}</b>${AREA1(r.area_m2)}`;
   $('tags').appendChild(d);
   return {r, d, p: new THREE.Vector3(r.x, r.y + 0.05, r.z)};
 });
@@ -333,7 +336,7 @@ function setCut(v) {
   cut = v; clip.constant = v + 0.0005;
   const full = v >= H - 0.001, here = storeyAt(v);
   shown = here.index;
-  $('cutv').textContent = full ? '· full height' : multi ? `· ${here.name}, ${(v - here.elevation).toFixed(2)} m` : `· ${v.toFixed(2)} m`;
+  $('cutv').textContent = full ? '· full height' : multi ? `· ${here.name}, ${LEN(v - here.elevation)}` : `· ${LEN(v)}`;
   for (const c of caps) {
     const k = v - c.s.elevation, inside = k > 0 && k < c.s.wall_height - 0.001;
     c.cut.visible = inside && k < M.door_height;

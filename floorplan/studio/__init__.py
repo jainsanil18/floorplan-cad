@@ -1,8 +1,10 @@
-"""The Studio, the program's app: a page in the browser, served by the program itself on this computer only.
-It lists every file in the plans folder with a page for each (the plan drawn and in 3D, a CAD drawing rendered,
-what a BIM or 3D model holds), shows and changes the rules, picks materials for each part of the building, adds
-new materials (an uploaded image or a pattern), and looks at a plan in 3D while doing it. Everything it changes is written to Studio/rules.yaml, the same file
-Claude's set_rule / set_finish / add_material tools write, so Claude and the Studio always agree.
+"""The Studio, the program's app: a page in the browser (or the desktop window), served by the program itself on this
+computer only.
+
+On the left, projects (one folder each, made from a DXF drawing, a 3D viewer or nothing) and the library shared by
+every project: materials, and named rules files. A project's files are listed beside the file being looked at, and
+the Claude panel on the right works on the open project. A project picks a rules file and keeps its own material
+choices; Claude's set_rule / set_finish / add_material tools write the same files, so Claude and the app agree.
 """
 
 from __future__ import annotations
@@ -22,14 +24,21 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import library as LIB
 from .. import materials as MAT
+from .. import projects as PJ
 from ..model import Plan
-from ..paths import studio_dir, user_rules_file, workdir
-from ..rules import _merge, defaults, load_rules, reset_rule, save_user_overrides, set_rule, user_overrides
+from ..paths import (
+    DEFAULT_RULES_NAME, UNITS, materials_file, project_info, rules_file, save_project_info, save_settings,
+    set_project, settings, studio_dir, units, user_rules_file, workdir,
+)
+from ..rules import (
+    _merge, defaults, delete_rules_file, load_rules, new_rules_file, rename_rules_file, reset_rule, rules_names,
+    rules_overrides, save_user_overrides, set_rule,
+)
 
 HERE = Path(__file__).parent
 SAMPLE = HERE.parent / "samples" / "sample-house.json"
 PREFERRED_PORT = 8723
-MAX_UPLOAD = 25 * 1024 * 1024
+MAX_UPLOAD = 60 * 1024 * 1024  # a DXF of up to ~40 MB, sent as base64
 
 
 def _flatten(d: dict, pre: str = "") -> list[str]:
@@ -58,7 +67,8 @@ def find_plans() -> list[dict]:
 
 
 def set_finish(slot: str, material: str | None, room_type: str | None = None) -> dict:
-    """Say which material a part of the building uses (None = its plain colour; for floors, the room colours)."""
+    """Say which material a part of the building uses (None = its plain colour; for floors, the room colours).
+    With a project open it is that project's choice; otherwise the rules file's."""
     if slot not in MAT.SLOTS:
         raise ValueError(f"part must be one of {', '.join(MAT.SLOTS)}")
     if material is not None:
@@ -76,7 +86,7 @@ def set_finish(slot: str, material: str | None, room_type: str | None = None) ->
 def add_material(name: str, *, pattern: str | None = None, colors: list | None = None, image=None, size_mm: float = 1000,
                  roughness: float = 0.8, metalness: float = 0.0, opacity: float = 1.0, kind: str = "any",
                  use_for: str | None = None, room_type: str | None = None) -> str:
-    """Add a material to the user's library (and optionally use it straight away). Returns its id."""
+    """Add a material to the library (and optionally use it straight away). Returns its id."""
     mid, entry = MAT.new_material(name, pattern=pattern, colors=colors, image=image, size_mm=size_mm, roughness=roughness,
                                   metalness=metalness, opacity=opacity, kind=kind, existing=MAT.library(load_rules()))
     set_rule(f"materials.{mid}", entry)
@@ -85,22 +95,65 @@ def add_material(name: str, *, pattern: str | None = None, colors: list | None =
     return mid
 
 
+def _data_url(s: str) -> bytes:
+    m = re.match(r"data:[^;,]*(;base64)?,(.*)$", s or "", re.S)
+    if not m:
+        raise ValueError("send the file as a data: URL")
+    return base64.b64decode(m.group(2)) if m.group(1) else unquote(m.group(2)).encode("utf-8")
+
+
 class Studio:
     def __init__(self, plan_file: str | None = None):
         self.plan_file = plan_file
         self.lock = threading.Lock()
+        self.project: str | None = None
+        self.editing_rules = DEFAULT_RULES_NAME  # the rules file open on the library's Rules files page
+        last = settings().get("last_project")
+        if last:
+            try:
+                self.open_project(last, remember=False)
+            except (KeyError, ValueError):
+                pass
+
+    # ---- projects -----------------------------------------------------------------------------
+    def open_project(self, pid: str | None, remember: bool = True) -> None:
+        if pid:
+            set_project(PJ.folder(pid))
+            self.project = pid
+            plans = [f for g in PJ.files(pid) for f in g["files"] if f["kind"] == "plan"]
+            self.plan_file = str(LIB.root() / plans[0]["path"]) if plans else None
+        else:
+            set_project(None)
+            self.project = None
+        if remember:
+            save_settings(last_project=pid)
+
+    def project_files(self) -> list[dict]:
+        return PJ.files(self.project) if self.project else []
+
+    def restyle(self) -> None:
+        """A project's materials changed: its 3D viewers (HTML files) follow."""
+        if self.project:
+            PJ.restyle_viewers(PJ.folder(self.project), self.rules())
 
     # ---- state ------------------------------------------------------------------------------
     def rules(self) -> dict:
         return load_rules()
 
-    def plan(self) -> Plan:
-        if not self.plan_file or not Path(self.plan_file).exists():
-            self.plan_file = find_plans()[0]["file"]
-        return Plan.load(self.plan_file)
+    def plan(self) -> Plan | None:
+        if self.plan_file and Path(self.plan_file).exists():
+            return Plan.load(self.plan_file)
+        return None
+
+    @staticmethod
+    def _rel(p: str) -> str:
+        try:
+            return LIB.rel(Path(p))
+        except ValueError:  # a plan outside the plans folder (given on the command line)
+            return str(p)
 
     def stamp(self) -> str:
-        f = user_rules_file()
+        f = materials_file()
         return hashlib.sha1(f.read_bytes()).hexdigest()[:10] if f.exists() else "0"
 
     def texture_url(self, mid: str) -> str:
@@ -116,22 +169,35 @@ class Studio:
         lib = MAT.describe(rules)
         for mid, m in lib["materials"].items():
             m["thumb"] = self.texture_url(mid) if MAT.image_bytes(rules, mid) else None
-        plain = {k: v for k, v in rules.items() if k not in ("materials", "finishes")}
+        if self.editing_rules not in rules_names():
+            self.editing_rules = DEFAULT_RULES_NAME
+        shown = load_rules(rules_name=self.editing_rules)  # what the Rules files page edits
+        plain = {k: v for k, v in shown.items() if k not in ("materials", "finishes", "units")}
         dflt = {k: v for k, v in defaults().items() if k not in ("materials", "finishes")}
+        project = PJ.info(self.project) if self.project else None
         plan = self.plan()
+        projects = PJ.list_projects()
         return {
             **lib,
             "rules": plain, "defaults": dflt,
-            "changed": _flatten(user_overrides()),
+            "changed": _flatten(rules_overrides(self.editing_rules)),
+            "editing_rules": self.editing_rules,
+            "rules_files": [{"name": n, "used_by": [p["name"] for p in projects if p["rules"] == n],
+                             "changes": len(_flatten(rules_overrides(n)))} for n in rules_names()],
+            "project_rules": {k: rules.get(k) for k in ("walls", "doors", "model3d", "room_types", "stairs")},
             "room_types": [t for t in rules["room_types"] if t != "default"],
-            "plan_room_types": sorted({r.type for r in plan.rooms}),
-            "plans": find_plans(), "plan": {"file": self.plan_file, "name": plan.name},
-            "files": {"rules": str(user_rules_file()), "folder": str(studio_dir()), "plans_folder": str(workdir())},
+            "plan_room_types": sorted({r.type for r in plan.rooms}) if plan else [],
+            "projects": projects, "project": project,
+            "plan": {"file": self.plan_file, "rel": self._rel(self.plan_file) if plan else None,
+                     "name": plan.name if plan else None},
+            "units": units(), "sidebar": settings().get("sidebar", "open"),
+            "files": {"rules": str(rules_file(self.editing_rules)), "folder": str(studio_dir()), "plans_folder": str(workdir())},
             "claude": claude_status(),
         }
 
     def load_rules_file(self, text: str) -> list[str]:
-        """Use someone else's rules: a YAML file of changes (or a whole rules file) replaces your changes."""
+        """Use someone else's rules: a YAML file of changes (or a whole rules file) replaces the rules file being
+        edited (materials in it join the library)."""
         import yaml
 
         try:
@@ -139,7 +205,7 @@ class Studio:
         except yaml.YAMLError as e:
             raise ValueError(f"that is not a rules file (YAML): {e}") from e
         if not isinstance(new, dict):
-            raise ValueError("a rules file is a set of named settings, like the one 'Download my rules' saves")
+            raise ValueError("a rules file is a set of named settings, like the one 'Download' saves")
         unknown = [k for k in new if k not in defaults()]
         if unknown:
             raise ValueError(f"not rules this program knows: {', '.join(map(str, unknown[:6]))}")
@@ -148,20 +214,22 @@ class Studio:
 
         try:  # the rules must still draw and check a plan
             merged = _merge(defaults(), new)
+            merged["units"] = units()
             sample = Plan.load(SAMPLE)
             validate(sample, merged)
             build_dxf(sample, merged)
         except Exception as e:  # noqa: BLE001
             raise ValueError(f"those rules don't work: {e}") from e
-        f = user_rules_file()
+        f = rules_file(self.editing_rules)
         if f.exists():
             f.with_suffix(".yaml.bak").write_bytes(f.read_bytes())
-        save_user_overrides(new)
+        save_user_overrides(new, self.editing_rules)
         return list(new)
 
     # ---- actions ----------------------------------------------------------------------------
     def set_finish(self, slot: str, material: str | None, room_type: str | None = None) -> None:
         set_finish(slot, material, room_type)
+        self.restyle()
 
     def add_material(self, body: dict) -> str:
         image = None
@@ -170,26 +238,46 @@ class Studio:
             if not m:
                 raise ValueError("the image must be a data: URL of a picture")
             image = base64.b64decode(m.group(1))
-        return add_material(body.get("name", ""), pattern=None if image else body.get("pattern"), colors=body.get("colors"),
-                            image=image, size_mm=float(body.get("size_mm") or 1000), roughness=float(body.get("roughness", 0.8)),
-                            metalness=float(body.get("metalness", 0.0)), opacity=float(body.get("opacity", 1.0)),
-                            kind=body.get("kind") or "any", use_for=body.get("use_for"), room_type=body.get("room_type"))
+        mid = add_material(body.get("name", ""), pattern=None if image else body.get("pattern"), colors=body.get("colors"),
+                           image=image, size_mm=float(body.get("size_mm") or 1000), roughness=float(body.get("roughness", 0.8)),
+                           metalness=float(body.get("metalness", 0.0)), opacity=float(body.get("opacity", 1.0)),
+                           kind=body.get("kind") or "any", use_for=body.get("use_for"), room_type=body.get("room_type"))
+        if body.get("use_for"):
+            self.restyle()
+        return mid
 
     def delete_material(self, mid: str) -> None:
         if mid in (defaults().get("materials") or {}):
             raise ValueError("built-in materials cannot be deleted")
-        entry = (user_overrides().get("materials") or {}).get(mid)
+        from ..rules import materials_overrides
+
+        entry = (materials_overrides().get("materials") or {}).get(mid)
         if entry is None:
             raise KeyError(f"no material {mid!r} of yours")
         reset_rule(f"materials.{mid}")
-        fin = user_overrides().get("finishes") or {}
-        for slot, v in fin.items():  # anything that used it goes back to the default finish
-            if v == mid:
-                reset_rule(f"finishes.{slot}")
-            elif isinstance(v, dict):
-                for rt, x in v.items():
-                    if x == mid:
-                        reset_rule(f"finishes.{slot}.{rt}")
+
+        def unuse(fin: dict, reset) -> None:  # anything that used it goes back to the layer below
+            for slot, v in list(fin.items()):
+                if v == mid:
+                    reset(f"finishes.{slot}")
+                elif isinstance(v, dict):
+                    for rt, x in v.items():
+                        if x == mid:
+                            reset(f"finishes.{slot}.{rt}")
+
+        for n in rules_names():
+            unuse(rules_overrides(n).get("finishes") or {}, lambda k, n=n: reset_rule(k, rules_name=n))
+        for p in PJ.list_projects():
+            f = PJ.folder(p["id"])
+            d = project_info(f)
+            fin = d.get("finishes") or {}
+            for slot, v in list(fin.items()):
+                if v == mid:
+                    del fin[slot]
+                elif isinstance(v, dict):
+                    fin[slot] = {rt: x for rt, x in v.items() if x != mid}
+            d["finishes"] = fin
+            save_project_info(d, f)
         if entry.get("texture"):
             f = studio_dir() / "textures" / entry["texture"]
             if f.exists():
@@ -200,9 +288,9 @@ class Studio:
         from ..viewer import viewer_page
 
         rules = self.rules()
-        plan = Plan.load(LIB.resolve(plan_rel)) if plan_rel else self.plan()
-        return viewer_page(plan, rules, rules_name="Studio", texture_url=self.texture_url,
-                           extra={"keep_camera": not plan_rel})
+        plan = Plan.load(LIB.resolve(plan_rel)) if plan_rel else self.plan() or Plan.load(SAMPLE)
+        return viewer_page(plan, rules, rules_name=PJ.info(self.project)["rules"] if self.project else "Library",
+                           texture_url=self.texture_url, extra={"keep_camera": not plan_rel})
 
 
 def claude_status() -> dict:
@@ -296,8 +384,15 @@ def make_handler(studio: Studio, port_ref: list):
                         return self._send(200, studio.viewer(q.get("plan")).encode("utf-8"), "text/html; charset=utf-8")
                 if url.path == "/file":
                     return self._send(200, (HERE / "file.html").read_bytes(), "text/html; charset=utf-8")
-                if url.path == "/api/files":
-                    return self._json({"folder": str(LIB.root()), "groups": LIB.list_files()})
+                if url.path == "/api/files":  # the open project's files; ?scope=other: files in no project
+                    with studio.lock:
+                        if q.get("scope") == "other":
+                            groups = PJ.other_files()
+                        elif studio.project:
+                            groups = studio.project_files()
+                        else:
+                            groups = LIB.list_files()
+                    return self._json({"folder": str(LIB.root()), "project": studio.project, "groups": groups})
                 if url.path == "/api/file":
                     with studio.lock:
                         return self._json(LIB.describe(LIB.resolve(q["path"])))
@@ -335,14 +430,32 @@ def make_handler(studio: Studio, port_ref: list):
                     self.wfile.write(body)
                     return None
                 if url.path == "/api/rules/download":
-                    body = user_rules_file().read_bytes() if user_rules_file().exists() else b"# no changes from the defaults yet\n"
+                    name = q.get("name") or studio.editing_rules
+                    if name not in rules_names():
+                        raise KeyError(f"no rules file {name!r}")
+                    rf = rules_file(name)
+                    body = rf.read_bytes() if rf.exists() else b"# no changes from the defaults yet\n"
+                    fname = re.sub(r"[^\w.-]+", "-", f"floorplan-rules-{name}").strip("-") + ".yaml"
                     self.send_response(200)
                     self.send_header("Content-Type", "application/x-yaml; charset=utf-8")
-                    self.send_header("Content-Disposition", 'attachment; filename="floorplan-rules.yaml"')
+                    self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
                     return None
+                if url.path.startswith("/api/assistant"):  # the Claude panel: never under the plan lock
+                    from .. import assistant
+
+                    if url.path == "/api/assistant/status":
+                        return self._json(assistant.status(refresh="refresh" in q))
+                    if url.path == "/api/assistant":  # waits (up to 20 s) for something new after `since`
+                        snap = assistant.chat(q.get("scope", "")).wait(int(q.get("since", -1)))
+                        return self._json({**snap, "scope": q.get("scope", ""), "busy": assistant.running_scopes()})
+                    if url.path.startswith("/api/assistant/image/"):
+                        img = assistant.chat(q.get("scope", "")).image(url.path.rsplit("/", 1)[1])
+                        if img is None:
+                            return self._send(404, b"no such picture", "text/plain")
+                        return self._send(200, img[0], img[1], cache=True)
                 if url.path == "/api/state":
                     with studio.lock:
                         return self._json(studio.state())
@@ -359,6 +472,34 @@ def make_handler(studio: Studio, port_ref: list):
             except (KeyError, ValueError, FileNotFoundError) as e:
                 return self._json({"error": str(e.args[0] if e.args else e)}, 400)
 
+        def _assistant(self, path: str, body: dict):
+            """The Claude panel's actions: send a message, stop, start a new chat, sign in."""
+            from .. import assistant
+
+            if not assistant.available():
+                return self._json({"error": "the Claude panel is off in this copy"}, 400)
+            try:
+                scope = str(body.get("scope") or "")
+                if scope:
+                    PJ.folder(scope)  # a project that exists
+                c = assistant.chat(scope)
+                out: dict = {}
+                if path == "/api/assistant/send":
+                    if not scope:
+                        c.rules_name = studio.editing_rules
+                    c.send(str(body.get("text", "")))
+                elif path == "/api/assistant/stop":
+                    c.stop()
+                elif path == "/api/assistant/new":
+                    c.reset()
+                elif path == "/api/assistant/login":
+                    out["message"] = assistant.login()
+                else:
+                    return self._json({"error": "unknown action"}, 404)
+                return self._json({**out, "chat": {**c.snapshot(), "scope": scope}})
+            except (KeyError, ValueError, RuntimeError, OSError) as e:
+                return self._json({"error": str(e.args[0] if e.args else e)}, 400)
+
         def do_POST(self):  # noqa: N802
             if not self._host_ok():
                 return self._send(403, b"forbidden", "text/plain")
@@ -370,12 +511,57 @@ def make_handler(studio: Studio, port_ref: list):
             try:
                 body = json.loads(self.rfile.read(n) or b"{}")
                 path = urlparse(self.path).path
+                if path.startswith("/api/assistant/"):
+                    return self._assistant(path, body)
                 with studio.lock:
                     out: dict = {}
-                    if path == "/api/rule":
-                        set_rule(body["key"], body.get("value"))
+                    if path == "/api/rule":  # rules_file: in that rules file (the library page), else the project
+                        set_rule(body["key"], body.get("value"), rules_name=body.get("rules_file"))
+                        if str(body["key"]).startswith("finishes") and not body.get("rules_file"):
+                            studio.restyle()
                     elif path == "/api/rule/reset":
-                        reset_rule(body["key"])
+                        reset_rule(body["key"], rules_name=body.get("rules_file"))
+                        if str(body["key"]).startswith("finishes") and not body.get("rules_file"):
+                            studio.restyle()
+                    elif path == "/api/project/new":
+                        data = _data_url(body["data"]) if body.get("data") else None
+                        p = PJ.create(body.get("name", ""), body.get("source_name"), data)
+                        studio.open_project(p["id"])
+                        out["created"] = p
+                    elif path == "/api/project/open":
+                        studio.open_project(body.get("id") or None)
+                    elif path == "/api/project/from":  # a file from "other files" becomes a project
+                        p = PJ.make_from(body["path"])
+                        studio.open_project(p["id"])
+                        out["created"] = p
+                    elif path == "/api/project/rules":
+                        PJ.set_rules(body["id"], body["rules"])
+                        if body["id"] == studio.project:
+                            studio.open_project(studio.project, remember=False)
+                            studio.restyle()
+                    elif path == "/api/project/rename":
+                        PJ.rename(body["id"], body["name"])
+                    elif path == "/api/rulesfile/new":
+                        studio.editing_rules = new_rules_file(body["name"], body.get("copy_from"))
+                    elif path == "/api/rulesfile/rename":
+                        new = rename_rules_file(body["name"], body["new_name"])
+                        studio.editing_rules = new
+                    elif path == "/api/rulesfile/delete":
+                        delete_rules_file(body["name"])
+                        studio.editing_rules = DEFAULT_RULES_NAME
+                    elif path == "/api/rulesfile/edit":
+                        if body["name"] not in rules_names():
+                            raise KeyError(f"no rules file {body['name']!r}")
+                        studio.editing_rules = body["name"]
+                    elif path == "/api/settings":
+                        changes = {}
+                        if "units" in body:
+                            if body["units"] not in UNITS:
+                                raise ValueError("units are m or ft")
+                            changes["units"] = body["units"]
+                        if body.get("sidebar") in ("open", "closed"):
+                            changes["sidebar"] = body["sidebar"]
+                        save_settings(**changes)
                     elif path == "/api/finish":
                         studio.set_finish(body["slot"], body.get("material"), body.get("room_type"))
                     elif path == "/api/material":
@@ -391,7 +577,7 @@ def make_handler(studio: Studio, port_ref: list):
                     elif path == "/api/file/reveal":
                         _reveal_file(LIB.resolve(body["path"]))
                     elif path == "/api/folder/reveal":
-                        _reveal(LIB.root())
+                        _reveal(PJ.folder(studio.project) if studio.project else LIB.root())
                     elif path == "/api/claude/reveal":  # the prepared extension file, to install it by hand
                         from .. import claude_ext
 
@@ -427,16 +613,34 @@ def make_handler(studio: Studio, port_ref: list):
 _running: dict = {}
 
 
+class _Server(ThreadingHTTPServer):
+    """Owns its port alone. Python's HTTP server turns on SO_REUSEADDR, which on Windows lets a second program bind
+    a port another is already listening on; the two then share it and requests reach either one. Without it (and
+    with SO_EXCLUSIVEADDRUSE on Windows) a second copy gets 'address in use' and takes a free port instead."""
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        import socket
+
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def start(plan_file: str | None = None, open_browser: bool = True, page: str = "") -> str:
     """Start the Studio (once per program run) and return its address (with `page`, e.g. '?file=house.json')."""
     if "url" not in _running:
         studio = Studio(plan_file)
         port_ref = [0]
         handler = make_handler(studio, port_ref)
+        want = int(os.environ.get("FLOORPLAN_PORT") or PREFERRED_PORT)  # the same port each time: open pages reconnect
         try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", PREFERRED_PORT), handler)
+            httpd = _Server(("127.0.0.1", want), handler)
         except OSError:  # taken (another copy running): any free port
-            httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            print(f"[studio] port {want} is taken (another copy running?); using a free port",
+                  file=sys.stderr, flush=True)
+            httpd = _Server(("127.0.0.1", 0), handler)
         port_ref[0] = httpd.server_address[1]
         threading.Thread(target=httpd.serve_forever, daemon=True, name="studio").start()
         _running.update(url=f"http://127.0.0.1:{port_ref[0]}/", studio=studio, httpd=httpd)

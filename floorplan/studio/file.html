@@ -32,6 +32,9 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset
 .view.full{position:fixed;inset:0;z-index:50;border-radius:0;border:0;background:var(--bg)}
 .view.full iframe{height:calc(100vh - 42px)}
 .view header button{min-height:28px;font-size:13px;padding:0 10px}
+.view header .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.view header .seg button{border:0;border-radius:0;min-height:26px;color:var(--ink)}
+.view header .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 h2{font:800 18px/1.1 "Sofia Sans Condensed","Arial Narrow",sans-serif;text-transform:uppercase;letter-spacing:.03em;margin:22px 0 8px}
 table{border-collapse:collapse;font-size:14px}
 th,td{padding:5px 10px;border-bottom:1px solid var(--line);text-align:left}
@@ -52,6 +55,9 @@ ul.issues li.e{border-left:4px solid var(--bad)}ul.issues li.w{border-left:4px s
 <body>
 <main id="page"><p class="note">Loading…</p></main>
 <script>
+const FT = new URLSearchParams(location.search).get('u') === 'ft';  // the app's units: m or feet and inches
+const AREA = m2 => FT ? Math.round(m2 * 10.7639) + ' sq ft' : m2 + ' m²';
+const FTIN = mm => { const t = Math.round(mm / 25.4), f = Math.floor(t / 12); return `${f}'-${t - f * 12}"`; };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const path = new URLSearchParams(location.search).get('path');
@@ -76,28 +82,31 @@ async function main() {
   document.title = `${path.split('/').pop()} · Floorplan CAD`;
   const group = groups.groups.find(g => g.files.some(f => f.path === path));
   let h = `<div class="top"><div><h1>${esc(d.name || path.split('/').pop())}</h1><div class="kind">${esc(d.what)} · <code>${esc(path)}</code> · ${d.size_kb} KB</div><div id="msg" role="status"></div></div><div class="actions">`;
-  if (d.kind === 'plan') h += `<button class="primary" data-act="show">Use in Materials and Rules</button>`;
   if (d.kind === '3D viewer') h += `<button data-act="full">Full screen</button>`;
   h += `<a class="btn" href="/raw?path=${enc(path)}&download=1">Download</a>`;
   // the 3D model as a CAD file: from the plan (or the plan a 3D file was made from), or straight from a GLB
   if (d.kind === 'plan' || (['3D viewer', '3D model', 'BIM model'].includes(d.kind) && d.made_from_plan) || (d.kind === '3D model' && path.toLowerCase().endsWith('.glb')))
     h += `<a class="btn" href="/api/file/cad3d?path=${enc(path)}" title="The 3D model as a DXF for AutoCAD or BricsCAD: a 3D mesh per wall, slab, door and window, a layer per storey and kind, in millimetres">Download 3D as CAD (DXF)</a>`;
   h += `<button data-act="reveal">Show in folder</button></div></div>`;
-  if (group && group.files.length > 1) {
+  if (group && group.files.length > 1 && window.parent === window) {  // inside the app its file row does this
     h += `<div class="files" aria-label="Files of this plan" style="margin-top:12px">${group.files.map(f => `<a href="/file?path=${enc(f.path)}" ${f.path === path ? 'aria-current="page"' : ''}>${esc(f.name)}</a>`).join('')}</div>`;
   }
   if (d.problem) h += `<p class="bad">${esc(d.problem)}</p>`;
 
   if (d.kind === 'plan' && d.rooms) {
     const furn = Object.values(d.furniture || {}).reduce((a, b) => a + b, 0);
-    h += `<div class="stats">${stat(d.rooms.length, 'rooms')}${stat(d.carpet_area_m2 + ' m²', 'carpet area')}${stat(d.storeys.length, d.storeys.length === 1 ? 'storey' : 'storeys')}${stat(d.doors, 'doors')}${stat(d.openings, 'openings')}${stat(d.windows, 'windows')}${stat(d.stairs, 'stairs')}${stat(furn, 'furniture')}${stat(d.errors.length, 'rule errors')}${stat(d.warnings.length, 'warnings')}</div>`;
-    h += `<div class="views">${pic('Plan', 'what AutoCAD will show')}${live3d(path, 'drag to orbit · cut slider')}</div><div class="cols"><div><h2>Rooms</h2><table><thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Clear area</th></tr></thead><tbody>${d.rooms.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.type)}</td><td class="n">${r.storey}</td><td class="n">${r.clear_area_m2} m²</td></tr>`).join('')}</tbody></table></div><div>`;
+    h += `<div class="stats">${stat(d.rooms.length, 'rooms')}${stat(AREA(d.carpet_area_m2), 'carpet area')}${stat(d.storeys.length, d.storeys.length === 1 ? 'storey' : 'storeys')}${stat(d.doors, 'doors')}${stat(d.openings, 'openings')}${stat(d.windows, 'windows')}${stat(d.stairs, 'stairs')}${stat(furn, 'furniture')}${stat(d.errors.length, 'rule errors')}${stat(d.warnings.length, 'warnings')}</div>`;
+    h += `<div class="views">${pic('Plan', 'what AutoCAD will show')}${live3d(path, 'drag to orbit · cut slider')}</div><div class="cols"><div><h2>Rooms</h2><table><thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Clear area</th></tr></thead><tbody>${d.rooms.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.type)}</td><td class="n">${r.storey}</td><td class="n">${AREA(r.clear_area_m2)}</td></tr>`).join('')}</tbody></table></div><div>`;
     h += `<h2>Rule check</h2>${d.errors.length + d.warnings.length ? `<ul class="issues">${d.errors.map(e => `<li class="e">${esc(e)}</li>`).join('')}${d.warnings.map(w => `<li class="w">${esc(w)}</li>`).join('')}</ul>` : '<p class="note">Every rule passes.</p>'}`;
     if (furn) h += `<h2>Furniture</h2>${kv(Object.fromEntries(Object.entries(d.furniture).map(([k, v]) => [title(k), v])))}`;
     h += `</div></div>`;
   } else if (d.kind === 'drawing') {
     h += `<div class="stats">${stat(d.units ?? '?', 'units')}${stat(d.entities ?? '?', 'objects')}${d.extents ? stat(d.extents.join(' × '), 'size in drawing units') : ''}</div>`;
-    h += d.note ? `<p class="note">${esc(d.note)}</p>` : `<div class="views">${pic('Drawing', 'rendered as AutoCAD draws it')}</div>`;
+    if (d.three_d) {  // a 3D DXF (MESH parts): pictured in 3D; flat from above it's only a tangle of triangle edges
+      h += `<p class="note">A 3D model as a CAD file: ${d.solids} 3D parts, on layers by kind. In AutoCAD or BricsCAD it opens in top view; choose View → SW Isometric and a shaded visual style to see it in 3D.</p>`;
+      h += `<div class="views">${pic('3D', 'its 3D parts, shaded', '&view=dollhouse')}${d.made_from_plan ? live3d(d.made_from_plan, 'the plan it was made from · drag to orbit') : ''}</div>`;
+    } else
+    h += d.note ? `<p class="note">${esc(d.note)}</p>` : `<div class="views"><section class="view"><header>Drawing<span class="seg" role="group" aria-label="Colours"><button data-dxf="" aria-pressed="true">Colour</button><button data-dxf="bw" aria-pressed="false">Black and white</button></span></header><img id="dxfpic" alt="The drawing" src="/api/file/picture?path=${enc(path)}"></section></div>`;
     if (d.layers) h += `<h2>Layers</h2>${kv(d.layers)}`;
     if (d.made_from_plan) h += `<p class="note">Made from <a href="/file?path=${enc(d.made_from_plan)}">${esc(d.made_from_plan)}</a>.</p>`;
   } else if (d.kind === 'picture') {
@@ -105,7 +114,7 @@ async function main() {
   } else if (d.kind === '3D viewer') {
     h += `<div class="views"><section class="view tall" id="viewer"><header>${esc(d.title || '3D viewer')}<span>the file itself <button data-act="full" hidden id="closefull">Close full screen</button></span></header><iframe title="3D viewer" src="/raw?path=${enc(path)}"></iframe></section></div>`;
   } else if (d.kind === '3D model' || d.kind === 'BIM model') {
-    if (d.kind === '3D model') h += `<div class="stats">${stat(d.parts ?? '?', 'parts')}${stat((d.triangles ?? 0).toLocaleString(), 'triangles')}${d.size ? stat(d.size.map(v => (v / 1000).toFixed(1)).join(' × ') + ' m', 'size') : ''}</div>`;
+    if (d.kind === '3D model') h += `<div class="stats">${stat(d.parts ?? '?', 'parts')}${stat((d.triangles ?? 0).toLocaleString(), 'triangles')}${d.size ? stat(d.size.map(v => FT ? FTIN(v) : (v / 1000).toFixed(1) + ' m').join(' × '), 'size') : ''}</div>`;
     else h += `<div class="stats">${stat(d.schema ?? '', 'schema')}${stat((d.storeys || []).length, 'storeys')}${stat((d.spaces || []).length, 'spaces')}</div>${d.objects ? `<h2>What it holds</h2>${kv(d.objects)}` : ''}`;
     if (d.made_from_plan) h += `<h2>Seen in 3D</h2><p class="note">Shown from the plan it was made from, <a href="/file?path=${enc(d.made_from_plan)}">${esc(d.made_from_plan)}</a>. ${d.kind === '3D model' ? 'Open the file itself in Blender, Windows 3D Viewer or on a phone.' : 'Open the file itself in Revit, ArchiCAD, Bonsai or BIMvision.'}</p><div class="views">${live3d(d.made_from_plan, 'from the plan')}</div>`;
     else h += `<p class="note">Download it to open it in ${d.kind === '3D model' ? 'Blender or another 3D program' : 'a BIM program'}.</p>`;
@@ -117,6 +126,12 @@ async function main() {
   }
   $('page').innerHTML = h;
   $('page').addEventListener('click', async e => {
+    const v = e.target.closest('[data-dxf]');
+    if (v) {  // the drawing in its own colours, or black lines on white
+      for (const x of document.querySelectorAll('[data-dxf]')) x.setAttribute('aria-pressed', x === v);
+      $('dxfpic').src = `/api/file/picture?path=${enc(path)}${v.dataset.dxf ? '&view=' + v.dataset.dxf : ''}`;
+      return;
+    }
     const b = e.target.closest('[data-act]'); if (!b) return;
     try {
       if (b.dataset.act === 'full') return full(!$('viewer').classList.contains('full'));

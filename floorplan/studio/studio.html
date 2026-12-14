@@ -5,152 +5,282 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Floorplan CAD</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f3ece8);--mute:light-dark(#5f5f5f,#b8ada7);--line:light-dark(#e2e2e2,#2f2622);--soft:light-dark(#f4f3f1,#1f1714);--acc:#ff4a1c;--ok:light-dark(#1d7a46,#6fd39b);--bad:light-dark(#b3261e,#ff8a80)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f3ece8);--mute:light-dark(#5f5f5f,#b8ada7);--line:light-dark(#e2e2e2,#2f2622);--soft:light-dark(#f4f3f1,#1f1714);--side:light-dark(#faf9f7,#171210);--acc:#ff4a1c;--ok:light-dark(#1d7a46,#6fd39b);--bad:light-dark(#b3261e,#ff8a80)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:15px/1.45 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr)}
-header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line)}
-header h1{font:800 26px/1 "Sofia Sans Condensed","Arial Narrow",sans-serif;margin:0;letter-spacing:.01em}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr)}
+svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--line)}
+header h1{font:800 24px/1 "Sofia Sans Condensed","Arial Narrow",sans-serif;margin:0;letter-spacing:.01em;white-space:nowrap}
 header h1 span{color:var(--acc)}
+#crumb{color:var(--mute);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40vw}
 header .grow{flex:1}
-label.inline{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mute)}
-select,input[type=text],input[type=number]{font:inherit;font-size:14px;min-height:38px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
-input[type=number]{width:110px;font-variant-numeric:tabular-nums}
-input[type=color]{width:44px;height:34px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer}
+select,input[type=text],input[type=number]{font:inherit;font-size:14px;min-height:34px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+input[type=number]{width:104px;font-variant-numeric:tabular-nums}
+input[type=color]{width:44px;height:32px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer}
 input[type=range]{accent-color:var(--acc);width:100%}
-button{font:inherit;font-size:14px;min-height:38px;padding:0 14px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;cursor:pointer}
+button{font:inherit;font-size:14px;min-height:34px;padding:0 12px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;cursor:pointer}
 button:hover{background:var(--soft)}
 button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
 button.primary:hover{filter:brightness(.95)}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-main{display:grid;grid-template-columns:minmax(380px,470px) minmax(0,1fr);min-height:0}
-aside{border-right:1px solid var(--line);display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
-.tabs{display:flex;gap:4px;padding:10px 16px 0;border-bottom:1px solid var(--line)}
-.tabs button{border:0;border-radius:8px 8px 0 0;min-height:42px;font-weight:600;color:var(--mute);border-bottom:3px solid transparent}
-.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
-.panes{min-height:0;display:grid}
-.panel{overflow-y:auto;padding:16px 18px 28px;min-height:0}
-.panel h2{font:800 20px/1.1 "Sofia Sans Condensed","Arial Narrow",sans-serif;margin:22px 0 4px;text-transform:uppercase;letter-spacing:.03em}
-.panel h2:first-child{margin-top:0}
-.hint{color:var(--mute);font-size:13px;margin:0 0 10px}
-#status{padding:8px 18px;border-top:1px solid var(--line);font-size:13px;color:var(--mute);min-height:36px}
-#status.bad{color:var(--bad)}#status.ok{color:var(--ok)}
-.stage{position:relative;min-height:0}
-.stage iframe{border:0;width:100%;height:100%;display:block}
-/* finishes */
-.slots{display:grid;gap:4px;margin:0;padding:0;list-style:none}
-.slot{width:100%;display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;text-align:left;padding:6px 8px;border:1px solid transparent;border-radius:10px;min-height:56px}
-.slot[aria-pressed=true]{border-color:var(--acc);background:var(--soft)}
-.slot .what{font-weight:600;display:block}
-.slot .mat{font-size:13px;color:var(--mute);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.slot .edit{font-size:13px;color:var(--mute)}
-.sub{padding-left:22px}
-.sw{width:44px;height:44px;border-radius:8px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.14);background-size:cover;background-position:center;position:relative;overflow:hidden}
-.sw.glass::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(45deg,transparent 0 6px,rgba(255,255,255,.35) 6px 8px)}
-.sw.plain{background:repeating-conic-gradient(var(--line) 0 25%,var(--bg) 0 50%) 0 0/12px 12px}
-.addtype{display:flex;gap:8px;align-items:center;margin:6px 0 0 22px}
-/* library */
-.lib-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.chips{display:flex;gap:6px;margin:4px 0 10px}
-.chips button{min-height:32px;padding:0 10px;font-size:13px;border-radius:16px}
-.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
-.card{position:relative;display:flex;flex-direction:column;gap:6px;align-items:stretch;padding:6px;border:1px solid var(--line);border-radius:10px;min-height:0;text-align:left;height:auto}
-.card .sw{width:100%;height:auto;aspect-ratio:1}
-.card b{font-size:13px;font-weight:600;line-height:1.2}
-.card small{font-size:12px;color:var(--mute)}
-.card[aria-pressed=true]{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
-.card .del{position:absolute;top:2px;right:2px;min-height:28px;width:28px;padding:0;border-radius:14px;background:var(--bg);font-size:16px;line-height:1}
-.card .mine{position:absolute;top:10px;left:10px;font-size:11px;background:var(--acc);color:#fff;border-radius:4px;padding:1px 5px}
-/* add form */
-.add{border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:12px}
-.seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;width:max-content}
-.seg button{border:0;border-radius:0;min-height:36px}
+button.link{border:0;padding:0;min-height:0;color:var(--acc);text-decoration:underline}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;width:max-content}
+.seg button{border:0;border-radius:0;min-height:30px;padding:0 12px}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-.drop{border:2px dashed var(--line);border-radius:10px;padding:16px;display:flex;gap:14px;align-items:center;cursor:pointer}
-.drop.over{border-color:var(--acc);background:var(--soft)}
-.drop .sw{width:72px;height:72px;flex:none}
+.chip{font-size:13px;border-radius:16px;padding:3px 10px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+.chip.on{color:var(--ok);border-color:currentColor}
+.pill{font-size:12px;padding:1px 8px;border-radius:10px;background:var(--soft);color:var(--mute);white-space:nowrap}
+.extbox{flex-basis:100%;border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:10px 12px}
+.extbox p{margin:0 0 8px;font-size:14px}
+.extrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.extrow code{flex:1;min-width:220px;font-size:13px;padding:6px 8px;background:var(--bg);border:1px solid var(--line);user-select:all}
+code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px;word-break:break-all}
+.hint{color:var(--mute);font-size:13px;margin:0 0 10px}
+.err{color:var(--bad);font-size:13px;min-height:1em}
+
+/* four columns: sidebar | the project's files | the file | Claude */
+main{display:grid;grid-template-columns:var(--sw,236px) minmax(0,1fr) var(--cw,380px);min-height:0}
+nav.side{grid-column:1}section.center{grid-column:2}aside.chat{grid-column:3}
+body.closed main{--sw:58px}
+@media(max-width:1250px){main{--cw:330px}}
+@media(max-width:1100px){main{--sw:196px;--cw:300px}}
+
+/* sidebar */
+nav.side{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:8px 8px 0}
+.sh{display:flex;align-items:center;justify-content:space-between;color:var(--mute);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:8px 6px 4px;min-height:34px}
+.it{display:flex;align-items:center;gap:9px;width:100%;padding:6px 8px;border:0;border-radius:8px;text-align:left;min-height:36px;white-space:nowrap;overflow:hidden}
+.it .t{overflow:hidden;text-overflow:ellipsis;flex:1}
+.it small{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.03em}
+.it[aria-current=true]{background:var(--soft);box-shadow:inset 3px 0 0 var(--acc)}
+.it .ini{width:24px;height:24px;flex:none;border-radius:6px;background:var(--soft);border:1px solid var(--line);display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--mute)}
+.it[aria-current=true] .ini{border-color:var(--acc);color:var(--acc)}
+.projlist{overflow-y:auto;min-height:60px;flex:0 1 auto;display:grid;gap:1px;align-content:start}
+.plus{min-height:28px;width:28px;padding:0;display:grid;place-items:center;border-radius:7px}
+.menu{border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:4px;margin:0 2px 6px;display:grid;gap:1px;box-shadow:0 6px 18px rgba(0,0,0,.08)}
+.menu .it{min-height:34px}
+.spacer{flex:1}
+.fold{border-top:1px solid var(--line);border-radius:0;margin:6px -8px 0;width:calc(100% + 16px);padding:10px 16px;color:var(--mute)}
+body.closed .side .t,body.closed .side small,body.closed .sh span,body.closed .menu{display:none}
+body.closed .sh{justify-content:center}
+body.closed .it{justify-content:center;padding:6px 0}
+body.closed .fold{padding:10px 0}
+.empty-side{color:var(--mute);font-size:13px;padding:4px 8px}
+body.closed .empty-side{display:none}
+
+/* middle: the project's files, materials and rules */
+/* the open project, on top of the view: its name, its tabs, and (Files) a row of its files */
+.projbar{display:flex;align-items:flex-end;gap:6px 18px;padding:6px 14px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.midhead{display:flex;align-items:center;gap:8px;min-width:0;padding-bottom:8px;flex-wrap:wrap}
+.midhead b{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:28vw}
+.midhead .hint{margin:0}
+.filepick{display:flex;align-items:center;gap:8px;margin-left:auto;padding-bottom:6px;min-width:0}
+.filepick select{max-width:min(420px,34vw);min-height:32px}
+.filepick button{min-height:32px;white-space:nowrap}
+.filepick .hint{margin:0}
+.tabs{display:flex;gap:2px}
+.tabs button{border:0;border-radius:0;min-height:38px;font-weight:600;color:var(--mute);border-bottom:3px solid transparent;padding:0 14px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
+.picks{overflow-y:auto;padding:10px 10px 24px;min-height:0;border-right:1px solid var(--line);background:var(--side)}
+.group{margin:0 0 12px}
+.group h3{font-size:13px;margin:4px 6px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.group h3 small{color:var(--mute);font-weight:400}
+.fl{list-style:none;margin:0;padding:0;display:grid;gap:1px}
+.fl button{width:100%;display:grid;grid-template-columns:34px minmax(0,1fr);gap:8px;align-items:center;text-align:left;min-height:42px;padding:3px 6px;border:1px solid transparent}
+.fl button[aria-current=true]{border-color:var(--acc);background:var(--soft)}
+.fl .ic{font-size:10px;font-weight:700;color:var(--mute);border:1px solid var(--line);border-radius:5px;text-align:center;padding:2px 0}
+.fl .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;display:block}
+.fl .tm{font-size:11px;color:var(--mute);display:block}
+.slots{display:grid;gap:2px;margin:0 0 10px;padding:0;list-style:none}
+.slot{width:100%;display:grid;grid-template-columns:34px minmax(0,1fr);gap:9px;align-items:center;text-align:left;padding:4px 6px;border:1px solid transparent;border-radius:9px;min-height:44px}
+.slot[aria-pressed=true]{border-color:var(--acc);background:var(--soft)}
+.slot .what{font-weight:600;display:block;font-size:13px}
+.slot .mat{font-size:12px;color:var(--mute);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{padding-left:16px}
+.sw{width:34px;height:34px;border-radius:7px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.14);background-size:cover;background-position:center;position:relative;overflow:hidden;display:block}
+.sw.glass::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(45deg,transparent 0 6px,rgba(255,255,255,.35) 6px 8px)}
+.sw.plain{background:repeating-conic-gradient(var(--line) 0 25%,var(--bg) 0 50%) 0 0/10px 10px}
+.pickhead{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin:12px 4px 6px}
+.pickhead b{font-size:13px}
+.chips{display:flex;gap:5px;margin:0 4px 8px;flex-wrap:wrap}
+.chips button{min-height:28px;padding:0 9px;font-size:12px;border-radius:14px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:7px}
+.card{position:relative;display:flex;flex-direction:column;gap:4px;align-items:stretch;padding:5px;border:1px solid var(--line);border-radius:9px;min-height:0;text-align:left;height:auto}
+.card .sw{width:100%;height:auto;aspect-ratio:1}
+.card b{font-size:12px;font-weight:600;line-height:1.2}
+.card small{font-size:11px;color:var(--mute)}
+.card[aria-pressed=true]{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.card .del{position:absolute;top:2px;right:2px;min-height:26px;width:26px;padding:0;border-radius:13px;background:var(--bg);font-size:15px;line-height:1;display:grid;place-items:center}
+.card .mine{position:absolute;top:9px;left:9px;font-size:10px;background:var(--acc);color:#fff;border-radius:4px;padding:1px 5px}
+.addtype{display:flex;gap:6px;align-items:center;margin:4px 0 0 16px}
+.kv{display:flex;justify-content:space-between;gap:8px;padding:6px 4px;border-bottom:1px solid var(--line);font-size:13px}
+.kv span:last-child{font-variant-numeric:tabular-nums;font-weight:600}
 .f{display:grid;gap:4px}
 .f > span{font-size:13px;font-weight:600}
 .f > small{font-size:12px;color:var(--mute)}
+
+/* centre */
+section.center{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
+.stage{min-height:0;display:grid;grid-template-columns:minmax(0,1fr)}
+.stage.withpicks{grid-template-columns:var(--pw,290px) minmax(0,1fr)}
+@media(max-width:1100px){.stage.withpicks{--pw:250px}}
+.stagemain{position:relative;min-height:0}
+.stage iframe{border:0;width:100%;height:100%;display:block}
+.page{overflow-y:auto;height:100%;padding:18px 22px 40px}
+.page h2{font:800 22px/1.1 "Sofia Sans Condensed","Arial Narrow",sans-serif;margin:0 0 4px;text-transform:uppercase;letter-spacing:.03em}
+.page h3{font:800 17px/1.1 "Sofia Sans Condensed","Arial Narrow",sans-serif;margin:22px 0 6px;text-transform:uppercase;letter-spacing:.03em}
+.page .bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:4px}
+.page .grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
+.note{display:grid;place-items:center;height:100%;text-align:center;color:var(--mute);padding:30px}
+.note div{max-width:420px;display:grid;gap:10px;justify-items:center}
+.note b{color:var(--ink);font-size:16px}
+#status{padding:6px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--mute);min-height:32px}
+#status.bad{color:var(--bad)}#status.ok{color:var(--ok)}
+.rfile{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 6px;border-bottom:1px solid var(--line)}
+.rfile[aria-current=true]{background:var(--soft);box-shadow:inset 3px 0 0 var(--acc)}
+.rfile .acts{display:flex;gap:6px;flex-wrap:wrap}
+.rfile .acts button{min-height:30px;font-size:13px;padding:0 10px}
+.add{border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:12px;max-width:640px}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:14px;display:flex;gap:14px;align-items:center;cursor:pointer}
+.drop.over{border-color:var(--acc);background:var(--soft)}
+.drop .sw{width:64px;height:64px;flex:none}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.cols{display:flex;gap:8px;align-items:center}
-.err{color:var(--bad);font-size:13px;min-height:1em}
-/* rules */
-.rule{display:grid;grid-template-columns:minmax(0,1fr) auto 30px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.cols{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+/* rules editor */
+.rule{display:grid;grid-template-columns:minmax(0,1fr) auto 30px;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);max-width:720px}
 .rule label{font-size:14px}
 .rule label small{display:block;color:var(--mute);font-size:12px}
 .rule .reset,.cell .reset{min-height:28px;width:28px;padding:0;border:0;color:var(--acc);font-size:16px}
 .rule.changed label::before,.cell.changed::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--acc);margin-right:7px;vertical-align:middle}
 .rule input[type=text]{width:190px}
+.rule input.len{width:120px}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
 table{border-collapse:collapse;font-size:13px;width:max-content}
 th,td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 th{font-weight:600;font-size:12px;color:var(--mute);position:sticky;top:0;background:var(--bg)}
-td input[type=number]{width:78px;min-height:32px;padding:0 6px}
+td input[type=number],td input.len{width:82px;min-height:30px;padding:0 6px}
 td input.inherit{color:var(--mute);font-style:italic}
 td.cell{position:relative}
 .pairs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .pair{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:16px;padding:2px 4px 2px 10px;font-size:13px}
 .pair button{min-height:26px;width:26px;padding:0;border:0;border-radius:13px}
 .toggles{display:flex;flex-wrap:wrap;gap:6px}
-.toggles button{min-height:32px;font-size:13px;border-radius:16px;padding:0 10px}
+.toggles button{min-height:30px;font-size:13px;border-radius:16px;padding:0 10px}
 .toggles button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px;word-break:break-all}
-/* files */
-.group{margin:0 0 14px}
-.group h3{font-size:14px;margin:0 0 4px;display:flex;justify-content:space-between;gap:8px}
-.group h3 small{color:var(--mute);font-weight:400}
-.fl{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.fl button{width:100%;display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;align-items:center;text-align:left;min-height:40px;padding:4px 8px;border:1px solid transparent}
-.fl button[aria-current=true]{border-color:var(--acc);background:var(--soft)}
-.fl .ic{font-size:11px;font-weight:700;color:var(--mute);border:1px solid var(--line);border-radius:5px;text-align:center;padding:2px 0}
-.fl .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
-.fl .tm{font-size:12px;color:var(--mute)}
-.chip{font-size:13px;border-radius:16px;padding:4px 10px;border:1px solid var(--line);color:var(--mute)}
-.chip.on{color:var(--ok);border-color:currentColor}
-.extbox{flex-basis:100%;border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:10px 12px}
-.extbox p{margin:0 0 8px;font-size:14px}
-.extrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.extrow code{flex:1;min-width:240px;font-size:13px;padding:6px 8px;background:var(--bg);border:1px solid var(--line);user-select:all}
-.ruleio{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
-.ruleio a{font:inherit;font-size:14px;min-height:38px;padding:0 14px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none;display:inline-flex;align-items:center}
-.stage iframe[hidden]{display:none}
-body.wide header,body.wide aside{display:none}
+.ruleio{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.ruleio a{font:inherit;font-size:14px;min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none;display:inline-flex;align-items:center}
+
+/* Claude */
+aside.chat{border-left:1px solid var(--line);display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;background:var(--side)}
+.chathead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;border-bottom:1px solid var(--line)}
+.chathead b{font-size:15px}
+.chatlog{overflow-y:auto;padding:14px 14px 18px;display:flex;flex-direction:column;gap:11px}
+.msg{max-width:96%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.55;margin:0}
+.msg.user{align-self:flex-end;background:var(--bg);border:1px solid var(--line);border-radius:14px 14px 4px 14px;padding:7px 11px}
+.msg.error{color:var(--bad);font-size:13px}
+.msg.note{color:var(--mute);font-size:13px}
+.step{display:grid;gap:6px;font-size:13px;color:var(--mute);border-left:2px solid var(--line);padding:1px 0 1px 10px;margin-left:2px}
+.step .row{display:flex;gap:8px;align-items:baseline;min-width:0}
+.step .row span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.step b{color:var(--ink);font:600 12px/1.4 ui-monospace,"Cascadia Mono",Menlo,monospace;flex:none}
+.step .dot{width:8px;height:8px;border-radius:50%;background:var(--mute);flex:none;align-self:center}
+.step.running .dot{background:var(--acc);animation:pulse 1s ease-in-out infinite}
+.step.done .dot{background:var(--ok)}
+.step.error .dot{background:var(--bad)}
+.step .why{color:var(--bad)}
+.step .pics{display:flex;gap:6px;flex-wrap:wrap}
+.step .pics button{padding:0;min-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff;cursor:zoom-in}
+.step .pics img{display:block;width:150px;height:auto}
+@keyframes pulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.step.running .dot{animation:none}}
+.composer{border-top:1px solid var(--line);padding:10px 12px 12px;display:grid;gap:8px}
+.composer textarea{font:inherit;font-size:14px;resize:none;height:72px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+.composer textarea:disabled{opacity:.6}
+.composer .row{display:flex;gap:8px;align-items:center}
+.composer .row small{flex:1;color:var(--mute);font-size:12px}
+.gate{display:grid;gap:10px;align-content:start}
+.gate h2{margin:0;font:800 19px/1.1 "Sofia Sans Condensed","Arial Narrow",sans-serif;text-transform:uppercase;letter-spacing:.03em}
+.gate p{margin:0}
+.ideas{display:grid;gap:6px;margin-top:4px}
+.ideas button{text-align:left;min-height:40px;font-size:13px;padding:6px 11px;border-radius:10px;background:var(--bg)}
+body.wide header,body.wide nav.side,body.wide .projbar,body.wide .picks,body.wide aside.chat{display:none}
 body.wide{grid-template-rows:minmax(0,1fr)}
 body.wide main{grid-template-columns:minmax(0,1fr)}
-@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:55vh auto}.stage{order:-1}aside{border-right:0}}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;overflow-y:auto}nav.side,section.center,aside.chat{grid-column:1;border-right:0}section.center{height:60vh}aside.chat{height:70vh}}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+ <symbol id="i-files" viewBox="0 0 24 24"><path d="M15 3v4a1 1 0 0 0 1 1h4"/><path d="M18 17h-7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l5 5v7a2 2 0 0 1-2 2z"/><path d="M16 17v2a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h2"/></symbol>
+ <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 21a9 9 0 0 1 0-18c4.97 0 9 3.58 9 8 0 1.06-.47 2.08-1.32 2.83-.84.75-1.98 1.17-3.18 1.17H14a2 2 0 0 0-1 3.75A1.3 1.3 0 0 1 12 21"/><circle cx="7.5" cy="10.5" r=".8"/><circle cx="12" cy="7.5" r=".8"/><circle cx="16.5" cy="10.5" r=".8"/></symbol>
+ <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></symbol>
+ <symbol id="i-dxf" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M4 12h8V4M12 12v8"/></symbol>
+ <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m12 12 8-4.5M12 12v9M12 12 4 7.5"/></symbol>
+ <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></symbol>
+ <symbol id="i-left" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14"/><path d="m15 10-2 2 2 2"/></symbol>
+ <symbol id="i-right" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14"/><path d="m13 10 2 2-2 2"/></symbol>
+</svg>
 <header>
  <h1>Floorplan <span>CAD</span></h1>
- <label class="inline" id="planpick">Plan in 3D <select id="plan" aria-label="Plan shown in 3D"></select></label>
+ <span id="crumb"></span>
  <div class="grow"></div>
+ <span class="hint" style="margin:0">Units</span>
+ <div class="seg" role="group" aria-label="Units"><button id="u-m" aria-pressed="true" title="Metres and millimetres">m</button><button id="u-ft" aria-pressed="false" title="Feet and inches">ft</button></div>
  <span id="claude" class="chip" role="status"></span>
  <button id="connect" hidden title="Adds this program to Claude Desktop's settings, so Claude can use the floor plan tools">Add to Claude Desktop</button>
- <button id="reveal" title="Open the folder with your rules file and textures">Open settings folder</button>
  <div id="extbox" class="extbox" role="region" aria-label="Claude extension file" hidden>
   <p id="extmsg"></p>
   <div class="extrow"><code id="extpath"></code><button id="extcopy">Copy path</button><button id="extshow">Show in folder</button><button id="extclose" aria-label="Close">×</button></div>
  </div>
 </header>
 <main>
- <aside>
-  <div class="tabs" role="tablist">
-   <button role="tab" id="t-files" aria-selected="true" aria-controls="p-files">Files</button>
-   <button role="tab" id="t-mat" aria-selected="false" aria-controls="p-mat">Materials</button>
-   <button role="tab" id="t-rules" aria-selected="false" aria-controls="p-rules">Rules</button>
+ <nav class="side" id="side" aria-label="Projects and library">
+  <div class="sh"><span>Projects</span><button class="plus" id="newbtn" aria-label="New project" aria-expanded="false" title="New project"><svg class="i"><use href="#i-plus"/></svg></button></div>
+  <div class="menu" id="newmenu" role="menu" hidden>
+   <button class="it" role="menuitem" data-new="dxf"><svg class="i"><use href="#i-dxf"/></svg><span class="t">From a DXF drawing…</span></button>
+   <button class="it" role="menuitem" data-new="html"><svg class="i"><use href="#i-cube"/></svg><span class="t">From a 3D HTML file…</span></button>
+   <button class="it" role="menuitem" data-new="empty"><svg class="i"><use href="#i-spark"/></svg><span class="t">Empty, Claude draws it</span></button>
   </div>
-  <div class="panes">
-   <div class="panel" id="p-files" role="tabpanel" aria-labelledby="t-files"></div>
-   <div class="panel" id="p-mat" role="tabpanel" aria-labelledby="t-mat" hidden></div>
-   <div class="panel" id="p-rules" role="tabpanel" aria-labelledby="t-rules" hidden></div>
+  <div class="projlist" id="projlist"></div>
+  <button class="it" data-go="other" title="Other files"><svg class="i"><use href="#i-files"/></svg><span class="t">Other files</span></button>
+  <div class="sh" style="margin-top:8px"><span>Library</span></div>
+  <button class="it" data-go="materials" title="Materials"><svg class="i"><use href="#i-palette"/></svg><span class="t">Materials</span><small id="matcount"></small></button>
+  <button class="it" data-go="rules" title="Rules files"><svg class="i"><use href="#i-ruler"/></svg><span class="t">Rules files</span><small id="rulecount"></small></button>
+  <div class="spacer"></div>
+  <button class="it fold" id="fold" aria-label="Collapse the sidebar"><svg class="i"><use href="#i-left"/></svg><span class="t">Collapse</span></button>
+  <input type="file" id="srcfile" hidden>
+ </nav>
+ <section class="center" id="center">
+  <div class="projbar" id="projbar" hidden>
+  <div class="midhead" id="midhead"></div>
+  <div class="tabs" role="tablist" id="midtabs">
+   <button role="tab" id="t-files" aria-selected="true">Files</button>
+   <button role="tab" id="t-mat" aria-selected="false">Materials</button>
+   <button role="tab" id="t-rules" aria-selected="false">Rules</button>
+  </div>
+  <div class="filepick" id="strip" hidden></div>
+  </div>
+  <div class="stage" id="stage">
+   <aside class="picks" id="picks" aria-label="This project's materials" hidden></aside>
+   <div class="stagemain">
+   <iframe id="fileview" title="The chosen file"></iframe>
+   <iframe id="view" title="3D view of the plan" hidden></iframe>
+   <div class="page" id="page" hidden></div>
+   </div>
   </div>
   <div id="status" role="status" aria-live="polite">Loading…</div>
+ </section>
+ <aside class="chat" aria-label="Claude">
+  <div class="chathead"><b>Claude</b><span class="pill" id="chatfor"></span></div>
+  <div class="chatlog" id="chatlog" aria-live="polite"></div>
+  <form class="composer" id="chatform">
+   <textarea id="chatin" aria-label="Message to Claude" placeholder="Ask Claude" disabled></textarea>
+   <div class="row"><small>Enter sends · Shift+Enter for a new line</small><button type="button" id="chatnew" disabled>New chat</button><button type="button" id="chatstop" hidden>Stop</button><button type="submit" class="primary" id="chatsend" disabled>Send</button></div>
+  </form>
  </aside>
- <div class="stage"><iframe id="fileview" title="The chosen file"></iframe><iframe id="view" title="3D view of the plan" src="/viewer" hidden></iframe></div>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -158,35 +288,238 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const hex = c => '#' + c.slice(0, 3).map(v => (+v).toString(16).padStart(2, '0')).join('');
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const title = k => k.replace(/_mm$/, '').replace(/_m2$/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
-let S = null;               // state from the program
-let active = {slot: 'walls', rt: null};
-let filterSuits = true;
+let S = null;                 // state from the program
+let page = 'project';         // project | other | materials | rules | new
+let mtab = 'files';           // the project's tab: files | materials | rules
+let active = {slot: 'walls', rt: null}, filterSuits = true;
+let newKind = null, newFile = null, pendingUse = null;
+
+// ---- units: everything is kept in millimetres; shown and typed in m or in feet and inches ------------
+const U = () => (S && S.units) || 'm';
+function ftin(mm) {  // to the nearest half inch: 12'-6", 0'-4½"
+  const t = Math.round(Math.abs(mm) / 25.4 * 2) / 2, f = Math.floor(t / 12), i = t - f * 12;
+  return `${mm < 0 ? '-' : ''}${f}'-${Math.floor(i)}${i % 1 ? '½' : ''}"`;
+}
+function len(mm, small = false) {  // a length for reading
+  if (mm == null || mm === '') return '';
+  if (U() === 'ft') return ftin(mm);
+  return small || Math.abs(mm) < 1000 ? `${Math.round(mm)} mm` : `${(mm / 1000).toFixed(2)} m`;
+}
+const area = m2 => m2 == null ? '' : U() === 'ft' ? `${Math.round(m2 * 10.7639)} sq ft` : `${(Math.round(m2 * 10) / 10)} m²`;
+function lenInput(mm) { return mm == null ? '' : U() === 'ft' ? ftin(mm) : String(+(+mm).toFixed(1)); }
+function parseLen(text) {  // 12'6", 12'-6", 12 ft 6 in, 150", 3.8 m, 380 cm, 3800 mm; a bare number: mm (m) or inches (ft)
+  const s = String(text).trim().toLowerCase().replace(/[′’]/g, "'").replace(/[″”]/g, '"').replace(/\s+/g, ' ')
+    .replace(/(\d)?\s?([½¼¾])/g, (_, d, f) => `${d || 0}${{'½': '.5', '¼': '.25', '¾': '.75'}[f]}`);
+  if (s === '') return null;
+  let m;
+  if ((m = s.match(/^(-?\d+(?:\.\d+)?) ?(?:'|ft|feet|foot)(?: ?-? ?(\d+(?:\.\d+)?) ?(?:"|in|inch|inches)?)?$/))) return (+m[1] * 12 + +(m[2] || 0)) * 25.4;
+  if ((m = s.match(/^(-?\d+(?:\.\d+)?) ?(?:"|in|inch|inches)$/))) return +m[1] * 25.4;
+  if ((m = s.match(/^(-?\d+(?:\.\d+)?) ?(mm|cm|m)$/))) return +m[1] * {mm: 1, cm: 10, m: 1000}[m[2]];
+  if ((m = s.match(/^-?\d+(?:\.\d+)?$/))) return U() === 'ft' ? +s * 25.4 : +s;
+  throw new Error(U() === 'ft' ? `Couldn't read "${text}": type it like 9" or 12'-6" or 3.8 m.` : `Couldn't read "${text}": type millimetres, or 3.8 m, or 12'-6".`);
+}
+const isLenKey = k => /_mm$/.test(k) && !/text_height|arrow|first_offset|row_gap|label_height|title_height/.test(k);
+const isAreaKey = k => /_m2$/.test(k);
 
 // ---- talking to the program -----------------------------------------------------------------
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+let offline = false;  // the program was closed or restarted: say so once, and carry on when it answers again
+async function api(path, body, opts = {}) {
+  let r;
+  try {
+    r = await fetch(path, body === undefined ? {signal: opts.signal} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    if (!offline) { offline = true; say('Lost touch with Floorplan CAD: it was closed or restarted. Trying again…', 'bad'); }
+    throw new Error('Floorplan CAD is not answering');
+  }
+  if (offline) {
+    offline = false;
+    say('Back in touch with Floorplan CAD.', 'ok');
+    api('/api/state').then(d => { S = d; render(); showStage(true); loadFiles(true); }).catch(() => {});
+  }
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || r.statusText);
   return d;
 }
 function say(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
-function restyle(look) { $('view').contentWindow?.postMessage({type: 'floorplan-look', ...look}, '*'); }
-function reloadView() { $('view').contentWindow.location.reload(); }
+function restyle(look) { if (!$('view').hidden) $('view').contentWindow?.postMessage({type: 'floorplan-look', ...look}, '*'); }
 async function act(path, body, msg, {reload = false} = {}) {
   try {
     const d = await api(path, body);
-    S = d.state;
-    render();
-    if (reload) reloadView(); else restyle(d.look);
-    say(msg, 'ok');
+    S = d.state; render();
+    if (reload) showStage(true); else restyle(d.look);
+    if (msg) say(msg, 'ok');
     return d;
   } catch (e) { say(e.message, 'bad'); throw e; }
 }
 
-// ---- materials tab --------------------------------------------------------------------------
+// ---- sidebar ----------------------------------------------------------------------------------
+const initials = n => (n.match(/[A-Za-z0-9]+/g) || ['?']).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+const KINDS = {dxf: 'DXF', html: '3D', plan: 'Plan'};
+function renderSide() {
+  const cur = S.project?.id;
+  $('projlist').innerHTML = S.projects.length ? S.projects.map(p => `<button class="it" data-project="${esc(p.id)}" title="${esc(p.name)}" aria-current="${page === 'project' && p.id === cur}"><span class="ini" aria-hidden="true">${esc(initials(p.name))}</span><span class="t">${esc(p.name)}</span><small>${esc(KINDS[p.source_kind] || 'new')}</small></button>`).join('')
+    : '<p class="empty-side">No projects yet. Press + to make one.</p>';
+  for (const b of document.querySelectorAll('.side [data-go]')) b.setAttribute('aria-current', b.dataset.go === page);
+  $('matcount').textContent = Object.keys(S.materials).length;
+  $('rulecount').textContent = S.rules_files.length;
+  const closed = document.body.classList.contains('closed');
+  $('fold').querySelector('use').setAttribute('href', closed ? '#i-right' : '#i-left');
+  $('fold').querySelector('.t').textContent = 'Collapse';
+  $('fold').setAttribute('aria-label', closed ? 'Expand the sidebar' : 'Collapse the sidebar');
+  $('fold').title = closed ? 'Expand' : 'Collapse';
+}
+$('fold').addEventListener('click', () => {
+  const closed = !document.body.classList.contains('closed');
+  document.body.classList.toggle('closed', closed);
+  renderSide();
+  api('/api/settings', {sidebar: closed ? 'closed' : 'open'}).catch(() => {});
+});
+$('newbtn').addEventListener('click', () => {
+  if (document.body.classList.contains('closed')) { document.body.classList.remove('closed'); renderSide(); }
+  const open = $('newmenu').hidden; $('newmenu').hidden = !open; $('newbtn').setAttribute('aria-expanded', open);
+});
+$('side').addEventListener('click', e => {
+  const n = e.target.closest('[data-new]');
+  if (n) {
+    $('newmenu').hidden = true; $('newbtn').setAttribute('aria-expanded', false);
+    newKind = n.dataset.new; newFile = null;
+    if (newKind === 'empty') return go('new');
+    $('srcfile').accept = newKind === 'dxf' ? '.dxf' : '.html,.htm';
+    $('srcfile').value = ''; $('srcfile').click();
+    return;
+  }
+  const p = e.target.closest('[data-project]');
+  if (p) return openProject(p.dataset.project);
+  const g = e.target.closest('[data-go]');
+  if (g) return go(g.dataset.go);
+});
+$('srcfile').addEventListener('change', e => { const f = e.target.files[0]; if (f) { newFile = f; go('new'); } });
+document.addEventListener('click', e => { if (!$('newmenu').hidden && !e.target.closest('#newmenu,#newbtn')) { $('newmenu').hidden = true; $('newbtn').setAttribute('aria-expanded', false); } });
+
+async function openProject(id) {
+  page = 'project';
+  if (S.project?.id !== id) { await act('/api/project/open', {id}, '', {}).catch(() => {}); current = null; fsig = ''; }
+  render(); showStage(true); loadFiles(true); switchChat();
+  if (S.project) say(`${S.project.name} · rules: ${S.project.rules}`);
+}
+function go(p) {
+  page = p;
+  if (p !== 'project' && p !== 'new') { current = null; fsig = ''; }
+  render(); showStage(true);
+  if (p === 'other') loadFiles(true);
+  switchChat();
+}
+
+// ---- what the centre shows ------------------------------------------------------------------------
+function showStage(reload = false) {
+  const fv = $('fileview'), v = $('view'), pg = $('page');
+  let mode = 'page';
+  if (page === 'project' && S.project) {
+    if (mtab === 'materials') mode = S.plan.rel ? 'view' : viewerFile() ? 'file' : 'page';
+    else if (mtab === 'rules') mode = 'page';
+    else mode = 'file';
+  } else if (page === 'other') mode = 'file';
+  fv.hidden = mode !== 'file'; v.hidden = mode !== 'view'; pg.hidden = mode !== 'page';
+  if (mode === 'view' && (reload || !v.src)) v.src = '/viewer?t=' + Date.now();
+  if (mode === 'file' && page === 'project' && mtab === 'materials') { const f = viewerFile(); if (f && (current !== f || reload)) openFile(f, true); }
+  if (mode === 'page') renderPage();
+}
+function viewerFile() { const fs = (F?.groups || []).flatMap(g => g.files); return (fs.find(f => f.kind === '3D viewer') || {}).path; }
+
+// ---- the open project, on top of the view: its tabs, its files, its materials ------------------------
+function renderMid() {
+  const proj = page === 'project' && S.project, other = page === 'other';
+  $('projbar').hidden = !(proj || other);
+  $('strip').hidden = !(other || (proj && mtab === 'files'));
+  $('picks').hidden = !(proj && mtab === 'materials');
+  $('stage').classList.toggle('withpicks', !!(proj && mtab === 'materials'));
+  if (!(proj || other)) return;
+  $('midtabs').hidden = !proj;
+  if (other) {
+    $('midhead').innerHTML = `<b>Other files</b><span class="hint">Made before projects, or by Claude Desktop. Make a project from a plan to give it its own materials.</span>`;
+    return renderFilesList();
+  }
+  const p = S.project;
+  $('midhead').innerHTML = `<b title="${esc(p.name)}">${esc(p.name)}</b><span class="pill">${p.source ? 'from ' + esc(p.source) : 'empty, Claude draws it'}</span><span class="pill">Rules: ${esc(p.rules)}</span>`;
+  for (const [id, t] of [['t-files', 'files'], ['t-mat', 'materials'], ['t-rules', 'rules']]) $(id).setAttribute('aria-selected', t === mtab);
+  if (mtab === 'files') renderFilesList();
+  else if (mtab === 'materials') renderPicks();
+}
+for (const [id, t] of [['t-files', 'files'], ['t-mat', 'materials'], ['t-rules', 'rules']]) $(id).addEventListener('click', () => {
+  mtab = t; renderMid(); showStage(t === 'materials');
+  if (t === 'files') { loadFiles(); if (current && $('fileview').hidden === false) openFile(current); }
+});
+
+// files
+const ICON = {plan: 'PLAN', drawing: 'DXF', picture: 'PNG', '3D viewer': '3D', '3D model': 'GLB', 'BIM model': 'IFC', rules: 'YAML', document: 'DOC'};
+let F = null, fsig = '', current = null;
+const when = t => { const d = new Date(t), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : d.toLocaleDateString([], {day: 'numeric', month: 'short'}); };
+const KIND_LABEL = {plan: 'plan', drawing: 'DXF drawing', picture: 'picture', '3D viewer': '3D viewer', '3D model': '3D model', 'BIM model': 'IFC model', rules: 'rules', document: 'document'};
+function groupOf(path) { return (F?.groups || []).find(g => g.files.some(f => f.path === path)); }
+function renderFilesList() {  // a dropdown of the files, grouped by plan when there's more than one
+  if (!F) { $('strip').innerHTML = '<span class="hint">Loading…</span>'; return; }
+  const other = page === 'other', grouped = F.groups.length > 1 || other;
+  let h = '';
+  if (!F.groups.length) h += other ? '<span class="hint">No files outside projects.</span>' : `<span class="hint">No files yet</span>`;
+  else {
+    h += '<select id="filesel" aria-label="File to show">';
+    for (const g of F.groups) {
+      const opts = g.files.map(f => `<option value="${esc(f.path)}" ${f.path === current ? 'selected' : ''}>${esc(f.name)}  ·  ${esc(KIND_LABEL[f.kind] || f.kind)}  ·  ${when(f.modified)}</option>`).join('');
+      h += grouped ? `<optgroup label="${esc(g.plan || g.group.split('/').pop())}">${opts}</optgroup>` : opts;
+    }
+    h += '</select>';
+    const src = other && groupOf(current)?.files.find(f => ['plan', 'drawing', '3D viewer'].includes(f.kind));
+    if (src) h += `<button data-make="${esc(src.path)}" title="Move this plan and its files into a project of their own">Make project</button>`;
+  }
+  h += `<button id="openfolder" title="Open the ${other ? 'plans' : 'project'} folder">Open folder</button>`;
+  $('strip').innerHTML = h;
+}
+function openFile(p, keepTab = false) {
+  current = p;
+  $('fileview').removeAttribute('srcdoc');  // inline content would win over src
+  $('fileview').src = `/file?path=${encodeURIComponent(p)}&u=${U()}`;
+  if ($('filesel') && $('filesel').value !== p) {
+    if ([...$('filesel').options].some(o => o.value === p)) $('filesel').value = p;
+  }
+  if (page === 'other') renderFilesList();  // Make project follows the chosen file
+}
+function emptyFile(msg) { current = null; $('fileview').srcdoc = `<body style="font:15px system-ui;padding:24px;color:#5f5f5f">${msg}</body>`; }
+async function loadFiles(first = false) {
+  const scope = page === 'other' ? 'other' : '';
+  if (page !== 'other' && !(page === 'project' && S?.project)) return;
+  try {
+    const d = await api('/api/files?scope=' + scope);
+    const sig = JSON.stringify(d);
+    if (sig === fsig && !first) return;
+    fsig = sig; F = d;
+    if (page === 'other' || mtab === 'files') renderMid();
+    const all = d.groups.flatMap(g => g.files);
+    if (mtab === 'materials' && page === 'project') return showStage();
+    if (first || (current && !all.some(f => f.path === current))) {
+      const pick = all.find(f => f.kind === 'plan') || all.find(f => f.kind === '3D viewer') || all[0];
+      if (pick) openFile(pick.path);
+      else emptyFile(page === 'other' ? 'Nothing here.' : S.project?.source ? 'Nothing to show yet.' : 'This project is empty. Ask Claude, on the right, to draw the plan.');
+    }
+  } catch (e) { if (!offline) say('Could not list the files: ' + e.message, 'bad'); }
+}
+$('center').addEventListener('click', e => {
+  if (!e.target.closest('#strip')) return;
+  const mk = e.target.closest('[data-make]');
+  if (mk) return act('/api/project/from', {path: mk.dataset.make}, 'Made a project; its files moved into its folder')
+    .then(d => { page = 'project'; mtab = 'files'; current = null; fsig = ''; render(); showStage(true); loadFiles(true); switchChat(); }).catch(() => {});
+  if (e.target.id === 'openfolder') api('/api/folder/reveal', {}).then(() => say('Opened the folder', 'ok')).catch(x => say(x.message, 'bad'));
+});
+setInterval(() => { if (!document.hidden && (page === 'other' || (page === 'project' && S?.project))) loadFiles(); }, 4000);
+window.addEventListener('message', e => {
+  if (e.origin === location.origin && e.data?.type === 'floorplan-plan-changed') api('/api/state').then(d => { S = d; render(); showStage(true); });
+  if (e.origin === location.origin && e.data?.type === 'floorplan-wide') document.body.classList.toggle('wide', !!e.data.on);
+});
+
+// materials: this project's choices, picked from the library
 const KIND = {walls: 'walls', floors: 'floors', doors: 'doors', glass: 'glass', stairs: 'stairs', rails: 'rails', slabs: 'walls', furniture: 'furniture', upholstery: 'upholstery', fixtures: 'fixtures'};
 function swatch(mid, extra = '') {
-  if (!mid) return `<span class="sw plain ${extra}" aria-hidden="true"></span>`;
+  if (!mid || !S.materials[mid]) return `<span class="sw plain ${extra}" aria-hidden="true"></span>`;
   const m = S.materials[mid];
   const bg = m.thumb ? `background-image:url('${m.thumb}')` : `background:${m.color}`;
   return `<span class="sw ${m.opacity < 1 ? 'glass' : ''} ${extra}" style="${bg};${m.opacity < 1 ? `opacity:${0.45 + m.opacity * 0.55}` : ''}" aria-hidden="true"></span>`;
@@ -196,139 +529,215 @@ function finishOf(slot, rt) {
   if (f && typeof f === 'object') return rt ? (f[rt] ?? undefined) : (f.default ?? null);
   return f ?? null;
 }
-function nameOf(mid, slot) { return mid ? S.materials[mid]?.name ?? mid : (slot === 'floors' ? 'Room colours (as in the 2D plan)' : 'Plain colour'); }
+function nameOf(mid, slot) { return mid ? S.materials[mid]?.name ?? mid : (slot === 'floors' ? 'Room colours' : 'Plain colour'); }
+const repeat = mm => U() === 'ft' ? ftin(mm) : mm >= 1000 ? (mm / 1000) + ' m' : mm + ' mm';
 function slotRow(slot, rt, label) {
   const own = finishOf(slot, rt), shown = rt && own === undefined ? finishOf(slot, null) : own;
   const on = active.slot === slot && active.rt === rt;
-  const matLabel = rt && own === undefined ? `Same as all rooms · ${nameOf(shown, slot)}` : nameOf(shown, slot);
-  return `<li class="${rt ? 'sub' : ''}"><button class="slot" data-slot="${slot}" data-rt="${rt ?? ''}" aria-pressed="${on}">${swatch(shown)}<span><span class="what">${esc(label)}</span><span class="mat">${esc(matLabel)}</span></span><span class="edit">${on ? 'choosing' : 'change'}</span></button></li>`;
+  const matLabel = rt && own === undefined ? `Same as all rooms` : nameOf(shown, slot);
+  return `<li class="${rt ? 'sub' : ''}"><button class="slot" data-slot="${slot}" data-rt="${rt ?? ''}" aria-pressed="${on}">${swatch(shown)}<span><span class="what">${esc(label)}</span><span class="mat">${esc(matLabel)}</span></span></button></li>`;
 }
-function renderMaterials() {
-  // room types get their own row only once they have their own floor
+function renderPicks() {
   const ftypes = new Set(Object.keys(S.finishes.floors || {}).filter(t => t !== 'default'));
-  let h = `<h2>What it's made of</h2><p class="hint">Pick a part, then a material from the library below. The 3D view changes as you click.</p><ul class="slots">`;
+  let h = `<p class="hint" style="padding:0 4px">This project's materials, saved with it. Pick a part, then a material.</p><ul class="slots">`;
   for (const [slot, label] of Object.entries(S.slots)) {
     h += slotRow(slot, null, slot === 'floors' ? 'Floors · all rooms' : label);
-    if (slot === 'floors') {
-      for (const t of [...ftypes].sort()) h += slotRow('floors', t, `Floors · ${title(t)}`);
-      h += '<li id="addtype-slot"></li>';
-    }
+    if (slot === 'floors') { for (const t of [...ftypes].sort()) h += slotRow('floors', t, `Floors · ${title(t)}`); h += '<li id="addtype-slot"></li>'; }
   }
+  h += '</ul>';
   const inPlan = new Set(S.plan_room_types);
   const others = S.room_types.filter(t => !ftypes.has(t)).sort((a, b) => inPlan.has(b) - inPlan.has(a));
-  h += `</ul>`;
-  if (others.length) h = h.replace('<li id="addtype-slot"></li>', `<li class="addtype"><label class="inline">Give a different floor to <select id="newtype"><option value="">a room type…</option>${others.map(t => `<option value="${esc(t)}">${esc(title(t))}${inPlan.has(t) ? '' : ' (not in this plan)'}</option>`).join('')}</select></label></li>`);
-
-  // library for the active part
+  if (others.length) h = h.replace('<li id="addtype-slot"></li>', `<li class="addtype"><select id="newtype" aria-label="Give a room type its own floor"><option value="">Own floor for…</option>${others.map(t => `<option value="${esc(t)}">${esc(title(t))}${inPlan.has(t) ? '' : ' (not in plan)'}</option>`).join('')}</select></li>`);
   const cur = active.rt && finishOf(active.slot, active.rt) === undefined ? undefined : finishOf(active.slot, active.rt);
   const want = KIND[active.slot];
   const ids = Object.keys(S.materials).filter(id => !filterSuits || ['any', want].includes(S.materials[id].kind));
-  const label = active.rt ? `floors of ${title(active.rt)} rooms` : S.slots[active.slot].toLowerCase();
-  h += `<div class="lib-head"><h2>Library</h2></div><p class="hint">Choosing for: <b>${esc(label)}</b></p>
-    <div class="chips" role="group" aria-label="Which materials to show"><button data-filter="1" aria-pressed="${filterSuits}">Suits this part</button><button data-filter="0" aria-pressed="${!filterSuits}">All ${Object.keys(S.materials).length}</button></div>
-    <div class="grid">`;
-  if (active.rt) h += `<button class="card" data-pick="__inherit" aria-pressed="${cur === undefined}"><span class="sw plain"></span><b>Same as all rooms</b><small>no override</small></button>`;
-  h += `<button class="card" data-pick="" aria-pressed="${cur === null}">${swatch(null)}<b>${active.slot === 'floors' ? 'Room colours' : 'Plain colour'}</b><small>${active.slot === 'floors' ? 'from the 2D plan' : 'no texture'}</small></button>`;
+  const label = active.rt ? `${title(active.rt)} floors` : S.slots[active.slot];
+  h += `<div class="pickhead"><b>${esc(label)}</b></div>
+    <div class="chips" role="group" aria-label="Which materials to show"><button data-filter="1" aria-pressed="${filterSuits}">Suits this part</button><button data-filter="0" aria-pressed="${!filterSuits}">All ${Object.keys(S.materials).length}</button></div><div class="grid">`;
+  if (active.rt) h += `<button class="card" data-pick="__inherit" aria-pressed="${cur === undefined}"><span class="sw plain"></span><b>Same as all rooms</b></button>`;
+  h += `<button class="card" data-pick="" aria-pressed="${cur === null}">${swatch(null)}<b>${active.slot === 'floors' ? 'Room colours' : 'Plain colour'}</b></button>`;
   for (const id of ids) {
     const m = S.materials[id];
-    h += `<button class="card" data-pick="${esc(id)}" aria-pressed="${cur === id}" title="${esc(m.source)} · repeats every ${m.size_mm} mm">${swatch(id)}${m.builtin ? '' : '<span class="mine">yours</span>'}<b>${esc(m.name)}</b><small>${m.size_mm >= 1000 ? (m.size_mm / 1000) + ' m' : m.size_mm + ' mm'} repeat</small>${m.builtin ? '' : `<span class="del" role="button" tabindex="0" data-del="${esc(id)}" aria-label="Delete ${esc(m.name)}">×</span>`}</button>`;
+    h += `<button class="card" data-pick="${esc(id)}" aria-pressed="${cur === id}" title="${esc(m.name)} · repeats every ${esc(repeat(m.size_mm))}">${swatch(id)}<b>${esc(m.name)}</b></button>`;
   }
-  h += `</div>`;
-
-  // add a material
-  h += `<h2>Add a material</h2><p class="hint">Upload a photo of a texture (a tile, a wood sample, a fabric), or make one from a pattern. Claude can add materials too: ask it.</p>
-  <form class="add" id="addform" novalidate>
-    <div class="seg" role="group" aria-label="Source"><button type="button" data-src="image" aria-pressed="${addSrc === 'image'}">Upload an image</button><button type="button" data-src="pattern" aria-pressed="${addSrc === 'pattern'}">Make a pattern</button></div>
-    ${addSrc === 'image' ? `<label class="drop" id="drop"><span class="sw ${upload ? '' : 'plain'}" id="upv" style="${upload ? `background-image:url('${upload}')` : ''}"></span><span><b>${upload ? 'Image ready' : 'Drop an image here'}</b><br><small class="hint">or click to choose a JPG or PNG. Square photos of a flat surface work best.</small></span><input type="file" id="file" accept="image/*" hidden></label>`
-    : `<div class="two"><label class="f"><span>Pattern</span><select id="pattern">${S.patterns.map(p => `<option ${p === addPat ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
-       <div class="f"><span>Colours</span><div class="cols"><input type="color" id="c1" value="${addCols[0]}" aria-label="Main colour"><input type="color" id="c2" value="${addCols[1]}" aria-label="Second colour (grout, grain, veins)"><input type="color" id="c3" value="${addCols[2]}" aria-label="Third colour (speckle only)"></div><small>main · grout/grain/veins · speckle</small></div></div>`}
-    <div class="two"><label class="f"><span>Name</span><input type="text" id="mname" required placeholder="e.g. Grey slate tiles"></label>
-      <label class="f"><span>Real size of one repeat (mm)</span><input type="number" id="msize" min="10" max="20000" value="${addSrc === 'image' ? 600 : 1200}"><small>how wide the image/pattern is on the real surface</small></label></div>
-    <div class="two"><label class="f"><span>Suits</span><select id="mkind">${['any', 'walls', 'floors', 'doors', 'glass', 'stairs', 'rails', 'furniture', 'upholstery', 'fixtures'].map(k => `<option ${k === (KIND[active.slot] || 'any') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
-      <label class="f"><span>Shine</span><input type="range" id="mshine" min="0" max="1" step="0.05" value="${active.slot === 'glass' ? 0.95 : 0.2}"></label></div>
-    <div class="two"><label class="f"><span>Metal</span><input type="range" id="mmetal" min="0" max="1" step="0.05" value="${active.slot === 'rails' ? 0.6 : 0}"></label>
-      <label class="f"><span>See-through</span><input type="range" id="mclear" min="0" max="0.95" step="0.05" value="${active.slot === 'glass' ? 0.6 : 0}"></label></div>
-    <label class="inline"><input type="checkbox" id="muse" checked> Use it for <b>${esc(label)}</b> now</label>
-    <div class="err" id="adderr"></div>
-    <div><button class="primary" type="submit">Add material</button></div>
-  </form>`;
-  $('p-mat').innerHTML = h;
+  h += `<button class="card" data-addmat="1" title="Add a material to the library and use it here"><span class="sw plain" style="display:grid;place-items:center;font-size:22px;color:var(--mute)">+</span><b>New material</b></button></div>`;
+  $('picks').innerHTML = h;
 }
-let addSrc = 'image', addPat = 'tiles', addCols = ['#c9c2b6', '#8b8478', '#ffffff'], upload = null;
-
-$('p-mat').addEventListener('click', async e => {
+$('center').addEventListener('click', e => {
+  if (mtab !== 'materials' || page !== 'project' || !e.target.closest('#picks')) return;
   const slot = e.target.closest('[data-slot]');
-  if (slot) { active = {slot: slot.dataset.slot, rt: slot.dataset.rt || null}; return render(); }
+  if (slot) { active = {slot: slot.dataset.slot, rt: slot.dataset.rt || null}; return renderPicks(); }
   const f = e.target.closest('[data-filter]');
-  if (f) { filterSuits = f.dataset.filter === '1'; return render(); }
-  const del = e.target.closest('[data-del]');
-  if (del) {
-    e.stopPropagation();
-    const m = S.materials[del.dataset.del];
-    if (confirm(`Delete "${m.name}"? Parts using it go back to their default.`)) await act('/api/material/delete', {id: del.dataset.del}, `Deleted ${m.name}`).catch(() => {});
-    return;
-  }
+  if (f) { filterSuits = f.dataset.filter === '1'; return renderPicks(); }
+  if (e.target.closest('[data-addmat]')) { pendingUse = {...active}; return go('materials'); }
   const pick = e.target.closest('[data-pick]');
   if (pick) {
     const id = pick.dataset.pick;
-    if (id === '__inherit') {
-      return act('/api/rule/reset', {key: `finishes.floors.${active.rt}`}, `${title(active.rt)} floors follow all rooms again`).catch(() => {});
-    }
-    return act('/api/finish', {slot: active.slot, room_type: active.rt, material: id || null}, `${active.rt ? title(active.rt) + ' floors' : S.slots[active.slot]}: ${nameOf(id || null, active.slot)}`).catch(() => {});
+    const done = () => { if ($('view').hidden && !$('fileview').hidden) $('fileview').contentWindow?.location.reload(); };
+    if (id === '__inherit') return act('/api/rule/reset', {key: `finishes.floors.${active.rt}`}, `${title(active.rt)} floors follow all rooms again`).then(done).catch(() => {});
+    return act('/api/finish', {slot: active.slot, room_type: active.rt, material: id || null}, `${active.rt ? title(active.rt) + ' floors' : S.slots[active.slot]}: ${nameOf(id || null, active.slot)}. Saved with ${S.project.name}.`).then(done).catch(() => {});
   }
-  const src = e.target.closest('[data-src]');
-  if (src) { addSrc = src.dataset.src; return render(); }
 });
-$('p-mat').addEventListener('change', e => {
+$('center').addEventListener('change', e => {
+  if (e.target.id === 'filesel') return openFile(e.target.value);
   if (e.target.id === 'newtype' && e.target.value) {
     const t = e.target.value;
     act('/api/finish', {slot: 'floors', room_type: t, material: finishOf('floors', null)}, `${title(t)} floors can now have their own material`)
-      .then(() => { active = {slot: 'floors', rt: t}; render(); }).catch(() => {});
+      .then(() => { active = {slot: 'floors', rt: t}; renderPicks(); }).catch(() => {});
   }
+  if (e.target.id === 'projrules') act('/api/project/rules', {id: S.project.id, rules: e.target.value}, `${S.project.name} now uses the rules file ${e.target.value}`, {reload: true}).catch(() => {});
+});
+
+// rules: which rules file this project uses, and its main numbers (a page in the view)
+function projectRulesPage() {
+  const R = S.project_rules, bed = R.room_types?.bedroom || {};
+  const rows = [['Outer walls', len(R.walls?.exterior_mm, true)], ['Inner walls', len(R.walls?.interior_mm, true)], ['Wall height', len(R.model3d?.wall_height_mm)],
+    ['Door height', len(R.model3d?.door_height_mm)], ['Entrance door', len(R.doors?.entrance_width_mm, true)], ['Bedroom, at least', area(bed.min_area_m2)], ['Stair riser, at most', len(R.stairs?.max_riser_mm, true)]];
+  return `<h2>Rules</h2><p class="hint">The rules ${esc(S.project.name)} is drawn and checked against.</p>
+    <div style="max-width:520px;display:grid;gap:14px">
+    <label class="f"><span>Rules file</span><select id="projrules">${S.rules_files.map(r => `<option ${r.name === S.project.rules ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select><small>Rules files live in the library. Changing one changes every project that uses it.</small></label>
+    <div>${rows.map(([a, b]) => `<div class="kv"><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}</div>
+    <p style="margin:0"><button id="editrules">Edit ${esc(S.project.rules)} in the library</button></p></div>`;
+}
+$('center').addEventListener('click', e => {
+  if (e.target.id === 'editrules') act('/api/rulesfile/edit', {name: S.project.rules}, '').then(() => go('rules')).catch(() => {});
+});
+
+// ---- centre pages: the library, a new project ---------------------------------------------------
+function renderPage() {
+  const pg = $('page');
+  if (page === 'materials') pg.innerHTML = libraryPage();
+  else if (page === 'rules') pg.innerHTML = rulesPage();
+  else if (page === 'new') pg.innerHTML = newPage();
+  else if (page === 'project' && S.project && mtab === 'rules') pg.innerHTML = projectRulesPage();
+  else if (page === 'project' && !S.project) pg.innerHTML = `<div class="note"><div><b>Make your first project</b><span>A project keeps one job together: the drawing it started from, the plan, every export, its own materials and the rules file it uses.</span><button class="primary" id="firstnew">New project</button></div></div>`;
+  else pg.innerHTML = `<div class="note"><div><b>Nothing to show here</b><span>This project has no plan or 3D file yet. Ask Claude to draw it.</span></div></div>`;
+  if (page === 'new') setTimeout(() => $('pname')?.focus(), 0);
+}
+$('page').addEventListener('click', e => { if (e.target.id === 'firstnew') $('newbtn').click(); });
+
+function newPage() {
+  const what = newKind === 'dxf' ? 'a DXF drawing' : newKind === 'html' ? 'a 3D HTML file' : 'nothing: Claude draws the plan';
+  const stem = newFile ? newFile.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').replace(/\b3d\b/i, '').trim() : '';
+  return `<h2>New project</h2><p class="hint">From ${esc(what)}. It gets its own folder in your plans folder.</p>
+  <form class="add" id="newform" novalidate>
+   ${newFile ? `<div class="f"><span>File</span><span>${esc(newFile.name)} <span class="hint">(${Math.max(1, Math.round(newFile.size / 1024))} KB)</span></span><small>${newKind === 'dxf' ? 'Its rooms, walls, doors, windows and stair are read into a plan. Big drawings take a little while.' : 'Its materials can be changed here, and are saved back into the file.'}</small></div>` : ''}
+   <label class="f"><span>Project name</span><input type="text" id="pname" value="${esc(stem.charAt(0).toUpperCase() + stem.slice(1))}" placeholder="Sharma house"></label>
+   <label class="f"><span>Rules file</span><select id="prules">${S.rules_files.map(r => `<option>${esc(r.name)}</option>`).join('')}</select></label>
+   <div class="err" id="newerr"></div>
+   <div class="cols"><button class="primary" type="submit" id="newgo">Create project</button><button type="button" id="newcancel">Cancel</button></div>
+  </form>`;
+}
+const readAsDataURL = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read that file')); r.readAsDataURL(f); });
+$('page').addEventListener('submit', async e => {
+  if (e.target.id !== 'newform') return;
+  e.preventDefault();
+  const name = $('pname').value.trim(), err = $('newerr'); err.textContent = '';
+  if (!name) { err.textContent = 'Give the project a name.'; return $('pname').focus(); }
+  const rules = $('prules').value;
+  $('newgo').disabled = true; $('newgo').textContent = newKind === 'dxf' ? 'Reading the drawing…' : 'Creating…';
+  try {
+    const body = {name};
+    if (newFile) { body.source_name = newFile.name; body.data = await readAsDataURL(newFile); }
+    const d = await api('/api/project/new', body);
+    if (rules !== 'Default') await api('/api/project/rules', {id: d.created.id, rules});
+    S = (await api('/api/state')); newFile = null; newKind = null;
+    page = 'project'; mtab = 'files'; current = null; fsig = '';
+    const imp = d.created.import?.check;
+    say(`Made ${d.created.name}` + (imp ? `: ${imp.errors} rule errors, ${imp.warnings} warnings. Ask Claude to fix them.` : ''), 'ok');
+    render(); showStage(true); loadFiles(true); switchChat();
+  } catch (x) { err.textContent = x.message; $('newgo').disabled = false; $('newgo').textContent = 'Create project'; }
+});
+$('page').addEventListener('click', e => { if (e.target.id === 'newcancel') { newFile = null; newKind = null; go('project'); } });
+$('page').addEventListener('input', e => { if (e.target.id === 'pname') $('newerr').textContent = ''; });
+
+// library: materials
+let addSrc = 'image', addPat = 'tiles', addCols = ['#c9c2b6', '#8b8478', '#ffffff'], upload = null;
+function libraryPage() {
+  const ids = Object.keys(S.materials);
+  let h = `<div class="bar"><h2>Materials library</h2></div><p class="hint">Shared by every project. Each project picks from here in its Materials tab, and remembers its own choices.</p><div class="grid">`;
+  for (const id of ids) {
+    const m = S.materials[id];
+    h += `<div class="card" title="${esc(m.source)} · repeats every ${esc(repeat(m.size_mm))}">${swatch(id)}${m.builtin ? '' : '<span class="mine">yours</span>'}<b>${esc(m.name)}</b><small>${esc(m.kind)} · ${esc(repeat(m.size_mm))}</small>${m.builtin ? '' : `<button class="del" data-del="${esc(id)}" aria-label="Delete ${esc(m.name)}">×</button>`}</div>`;
+  }
+  h += `</div><h3>Add a material</h3><p class="hint">Upload a photo of a texture (a tile, a wood sample, a fabric), or make one from a pattern. Claude can add materials too: ask it.</p>
+  <form class="add" id="addform" novalidate>
+    <div class="seg" role="group" aria-label="Source"><button type="button" data-src="image" aria-pressed="${addSrc === 'image'}">Upload an image</button><button type="button" data-src="pattern" aria-pressed="${addSrc === 'pattern'}">Make a pattern</button></div>
+    ${addSrc === 'image' ? `<label class="drop" id="drop"><span class="sw ${upload ? '' : 'plain'}" style="${upload ? `background-image:url('${upload}')` : ''}"></span><span><b>${upload ? 'Image ready' : 'Drop an image here'}</b><br><small class="hint">or click to choose a JPG or PNG. Square photos of a flat surface work best.</small></span><input type="file" id="file" accept="image/*" hidden></label>`
+    : `<div class="two"><label class="f"><span>Pattern</span><select id="pattern">${S.patterns.map(p => `<option ${p === addPat ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+       <div class="f"><span>Colours</span><div class="cols"><input type="color" id="c1" value="${addCols[0]}" aria-label="Main colour"><input type="color" id="c2" value="${addCols[1]}" aria-label="Second colour (grout, grain, veins)"><input type="color" id="c3" value="${addCols[2]}" aria-label="Third colour (speckle only)"></div><small>main · grout/grain/veins · speckle</small></div></div>`}
+    <div class="two"><label class="f"><span>Name</span><input type="text" id="mname" required placeholder="Grey slate tiles"></label>
+      <label class="f"><span>Real size of one repeat</span><input type="text" class="len" id="msize" value="${lenInput(addSrc === 'image' ? 600 : 1200)}"><small>how wide the picture is on the real surface</small></label></div>
+    <div class="two"><label class="f"><span>Suits</span><select id="mkind">${['any', 'walls', 'floors', 'doors', 'glass', 'stairs', 'rails', 'furniture', 'upholstery', 'fixtures'].map(k => `<option ${k === (pendingUse ? KIND[pendingUse.slot] : 'any') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label class="f"><span>Shine</span><input type="range" id="mshine" min="0" max="1" step="0.05" value="0.2"></label></div>
+    <div class="two"><label class="f"><span>Metal</span><input type="range" id="mmetal" min="0" max="1" step="0.05" value="0"></label>
+      <label class="f"><span>See-through</span><input type="range" id="mclear" min="0" max="0.95" step="0.05" value="${pendingUse?.slot === 'glass' ? 0.6 : 0}"></label></div>
+    ${pendingUse && S.project ? `<label class="cols"><input type="checkbox" id="muse" checked> Use it for ${esc(pendingUse.rt ? title(pendingUse.rt) + ' floors' : S.slots[pendingUse.slot].toLowerCase())} in ${esc(S.project.name)}</label>` : ''}
+    <div class="err" id="adderr"></div>
+    <div><button class="primary" type="submit">Add material</button></div>
+  </form>`;
+  return h;
+}
+$('page').addEventListener('click', async e => {
+  if (page !== 'materials') return;
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    const m = S.materials[del.dataset.del];
+    if (confirm(`Delete "${m.name}" from the library? Projects using it go back to their default.`)) await act('/api/material/delete', {id: del.dataset.del}, `Deleted ${m.name}`).then(renderPage).catch(() => {});
+    return;
+  }
+  const src = e.target.closest('[data-src]');
+  if (src) { addSrc = src.dataset.src; renderPage(); }
+});
+$('page').addEventListener('change', e => {
+  if (page !== 'materials') return;
   if (e.target.id === 'file') readImage(e.target.files[0]);
   if (e.target.id === 'pattern') addPat = e.target.value;
   if (/^c[123]$/.test(e.target.id)) addCols[+e.target.id[1] - 1] = e.target.value;
 });
 function readImage(file) {
   if (!file) return;
-  if (!file.type.startsWith('image/')) { $('adderr').textContent = 'That is not an image.'; return; }
-  const r = new FileReader();
-  r.onload = () => {
-    upload = r.result; render();
-    const n = $('mname'); if (n && !n.value) n.value = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
-  };
-  r.readAsDataURL(file);
+  if (!file.type.startsWith('image/')) { $('adderr').textContent = "That isn't an image."; return; }
+  readAsDataURL(file).then(d => { const n = $('mname')?.value; upload = d; renderPage(); if (!n) $('mname').value = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '); else $('mname').value = n; });
 }
-$('p-mat').addEventListener('dragover', e => { const d = e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.add('over'); } });
-$('p-mat').addEventListener('dragleave', e => { const d = e.target.closest('#drop'); if (d) d.classList.remove('over'); });
-$('p-mat').addEventListener('drop', e => { const d = e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.remove('over'); readImage(e.dataTransfer.files[0]); } });
-$('p-mat').addEventListener('submit', async e => {
+$('page').addEventListener('dragover', e => { const d = e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.add('over'); } });
+$('page').addEventListener('dragleave', e => { const d = e.target.closest('#drop'); if (d) d.classList.remove('over'); });
+$('page').addEventListener('drop', e => { const d = e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.remove('over'); readImage(e.dataTransfer.files[0]); } });
+$('page').addEventListener('submit', async e => {
+  if (e.target.id !== 'addform') return;
   e.preventDefault();
   const err = $('adderr'); err.textContent = '';
   const name = $('mname').value.trim();
   if (!name) { err.textContent = 'Give it a name.'; $('mname').focus(); return; }
   if (addSrc === 'image' && !upload) { err.textContent = 'Choose an image first.'; return; }
-  const body = {name, kind: $('mkind').value, size_mm: +$('msize').value, roughness: +(1 - $('mshine').value).toFixed(2),
+  let size; try { size = parseLen($('msize').value); } catch (x) { err.textContent = x.message; return; }
+  if (!size || size < 10) { err.textContent = 'Give the size of one repeat.'; return; }
+  const body = {name, kind: $('mkind').value, size_mm: Math.round(size), roughness: +(1 - $('mshine').value).toFixed(2),
     metalness: +$('mmetal').value, opacity: +(1 - $('mclear').value).toFixed(2)};
   if (addSrc === 'image') body.image = upload; else { body.pattern = addPat; body.colors = addPat === 'speckle' ? addCols : addCols.slice(0, 2); }
-  if ($('muse').checked) { body.use_for = active.slot; body.room_type = active.rt; }
-  try { await act('/api/material', body, `Added ${name}`); upload = null; render(); }
-  catch (x) { const e2 = $('adderr'); if (e2) e2.textContent = x.message; }
+  const use = $('muse')?.checked && pendingUse;
+  if (use) { body.use_for = pendingUse.slot; body.room_type = pendingUse.rt; }
+  try {
+    await act('/api/material', body, `Added ${name} to the library` + (use ? ` and used it in ${S.project.name}` : ''));
+    upload = null;
+    if (use) { active = {...pendingUse}; pendingUse = null; page = 'project'; mtab = 'materials'; render(); showStage(true); }
+    else renderPage();
+  } catch (x) { const e2 = $('adderr'); if (e2) e2.textContent = x.message; }
 });
 
-// ---- rules tab ------------------------------------------------------------------------------
+// library: rules files, and the editor for one
 const HINTS = {
-  'walls.exterior_mm': 'outer walls, mm', 'walls.interior_mm': 'partitions, mm',
-  'model3d.wall_height_mm': 'floor to ceiling, mm', 'model3d.door_height_mm': 'mm', 'model3d.window_sill_mm': 'floor to window bottom, mm',
-  'model3d.slab_mm': 'floor slab thickness, mm', 'windows.height_mm': 'mm', 'windows.default_width_mm': 'mm',
-  'doors.entrance_width_mm': 'main door, mm', 'doors.min_jamb_mm': 'door/window to next wall, mm',
-  'storeys.floor_to_floor_mm': 'empty = wall height + slab', 'storeys.sheet_gap_mm': 'gap between floors in the DXF, mm',
-  'stairs.max_riser_mm': 'step height limit, mm', 'stairs.default_tread_mm': 'step depth, mm', 'stairs.min_tread_mm': 'mm',
+  'walls.exterior_mm': 'outer walls', 'walls.interior_mm': 'partitions',
+  'model3d.wall_height_mm': 'floor to ceiling', 'model3d.window_sill_mm': 'floor to window bottom',
+  'model3d.slab_mm': 'floor slab thickness', 'doors.entrance_width_mm': 'main door', 'doors.min_jamb_mm': 'door or window to the next wall',
+  'storeys.floor_to_floor_mm': 'empty = wall height + slab', 'storeys.sheet_gap_mm': 'gap between floors in the DXF',
+  'stairs.max_riser_mm': 'step height limit', 'stairs.default_tread_mm': 'step depth',
   'stairs.comfort_min_mm': '2 × riser + tread, at least', 'stairs.comfort_max_mm': '2 × riser + tread, at most',
-  'stairs.default_width_mm': 'mm', 'stairs.guard_mm': 'guard rail height upstairs, mm',
-  'labels.format': '{NAME} {TYPE} {AREA} {W} {D} {AREA_SQFT}', 'drawing.scale': '1 : this',
-  'stairs.min_width_mm': 'mm', 'stairs.min_landing_mm': 'landing depth, mm', 'stairs.handrail_mm': 'above the step edges, mm',
-  'stairs.cut_mm': 'steps above this are dashed in the plan, mm', 'stairs.door_clearance_mm': 'no door opening onto a flight within, mm',
+  'stairs.guard_mm': 'guard rail height upstairs', 'labels.format': '{NAME} {TYPE} {AREA} {W} {D} {AREA_SQFT} {W_FTIN} {D_FTIN}', 'drawing.scale': '1 : this',
+  'stairs.min_landing_mm': 'landing depth', 'stairs.handrail_mm': 'above the step edges',
+  'stairs.cut_mm': 'steps above this are dashed in the plan', 'stairs.door_clearance_mm': 'no door opening onto a flight within',
+  'dimensions.text_height_mm': 'on paper, mm', 'dimensions.arrow_mm': 'on paper, mm', 'dimensions.first_offset_mm': 'on paper, mm', 'dimensions.row_gap_mm': 'on paper, mm',
+  'text.label_height_mm': 'on paper, mm', 'text.title_height_mm': 'on paper, mm',
 };
 const LABELS = {'windows.height_mm': 'Window height', 'windows.default_width_mm': 'Window width', 'model3d.slab_mm': 'Slab',
   'stairs.cut_mm': 'Plan cut height', 'stairs.guard_mm': 'Guard rail', 'stairs.handrail_mm': 'Handrail', 'storeys.floor_to_floor_mm': 'Floor to floor',
@@ -352,27 +761,35 @@ function field(k) {
   let input;
   if (typeof v === 'boolean' || typeof d === 'boolean') input = `<input type="checkbox" data-k="${k}" data-t="bool" ${v ? 'checked' : ''}>`;
   else if (isColor(k, v)) input = `<input type="color" data-k="${k}" data-t="color" data-a="${v[3] ?? ''}" value="${hex(v)}">`;
+  else if ((typeof v === 'number' || v === null) && isLenKey(k)) input = `<input type="text" class="len" data-k="${k}" data-t="len" value="${esc(lenInput(v))}" placeholder="auto">`;
+  else if ((typeof v === 'number' || v === null) && isAreaKey(k)) input = `<input type="number" step="any" data-k="${k}" data-t="area" value="${v == null ? '' : U() === 'ft' ? Math.round(v * 10.7639) : v}">`;
   else if (typeof v === 'number' || (v === null && (typeof d === 'number' || d === null))) input = `<input type="number" step="any" data-k="${k}" data-t="num" value="${v ?? ''}" placeholder="auto">`;
   else if (typeof v === 'string') input = `<input type="text" data-k="${k}" data-t="str" value="${esc(v)}">`;
   else input = `<input type="text" data-k="${k}" data-t="json" value="${esc(JSON.stringify(v))}">`;
   const name = k.split('.').slice(-2).join(' · ').replace(/_/g, ' ');
-  return `<div class="rule ${changed ? 'changed' : ''}"><label for="r-${k}">${esc(LABELS[k] || title(k.split('.').length > 2 ? name : k.split('.').pop()))}${HINTS[k] ? `<small>${esc(HINTS[k])}</small>` : ''}</label>${input.replace('<input', `<input id="r-${k}"`)}${changed ? `<button class="reset" data-reset="${k}" title="Back to the default (${esc(JSON.stringify(d))})" aria-label="Reset ${esc(k)}">↺</button>` : '<span></span>'}</div>`;
+  const unitHint = isLenKey(k) ? (U() === 'ft' ? 'ft-in' : 'mm') : isAreaKey(k) ? (U() === 'ft' ? 'sq ft' : 'm²') : '';
+  const hint = [HINTS[k], unitHint].filter(Boolean).join(', ');
+  const dflt = isLenKey(k) && typeof d === 'number' ? len(d, true) : JSON.stringify(d);
+  return `<div class="rule ${changed ? 'changed' : ''}"><label for="r-${k}">${esc(LABELS[k] || title(k.split('.').length > 2 ? name : k.split('.').pop()))}${hint ? `<small>${esc(hint)}</small>` : ''}</label>${input.replace('<input', `<input id="r-${k}"`)}${changed ? `<button class="reset" data-reset="${k}" title="Back to the default (${esc(dflt)})" aria-label="Reset ${esc(k)}">↺</button>` : '<span></span>'}</div>`;
 }
-const RT_COLS = [['fill', 'Colour'], ['min_area_m2', 'Min area m²'], ['min_width_mm', 'Min width'], ['max_aspect', 'Max L/W'], ['window_ratio', 'Window ratio'], ['door_default_mm', 'Door'], ['door_min_mm', 'Door min'], ['exterior_wall_mm', 'Outer wall']];
+const RT_COLS = [['fill', 'Colour'], ['min_area_m2', 'Min area'], ['min_width_mm', 'Min width'], ['max_aspect', 'Max L/W'], ['window_ratio', 'Window ratio'], ['door_default_mm', 'Door'], ['door_min_mm', 'Door min'], ['exterior_wall_mm', 'Outer wall']];
 function roomTable() {
   const rt = S.rules.room_types, def = rt.default;
-  let h = `<p class="hint">Grey values come from <i>default</i>. Areas and widths are clear (carpet) sizes.</p><div class="tablewrap"><table><thead><tr><th>Type</th>${RT_COLS.map(c => `<th>${c[1]}</th>`).join('')}</tr></thead><tbody>`;
+  let h = `<p class="hint">Grey values come from <i>default</i>. Areas (${U() === 'ft' ? 'sq ft' : 'm²'}) and widths are clear (carpet) sizes.</p><div class="tablewrap"><table><thead><tr><th>Type</th>${RT_COLS.map(c => `<th>${c[1]}</th>`).join('')}</tr></thead><tbody>`;
   for (const t of Object.keys(rt)) {
     h += `<tr><th scope="row">${esc(title(t))}</th>`;
     for (const [c] of RT_COLS) {
       const k = `room_types.${t}.${c}`, own = rt[t][c], v = own ?? def[c], ch = S.changed.includes(k) || S.changed.includes(`room_types.${t}`);
+      const cls = own === undefined ? 'inherit' : '';
       const inp = c === 'fill' ? `<input type="color" data-k="${k}" data-t="color" value="${hex(v || [230, 230, 230])}" aria-label="${esc(t)} colour">`
-        : `<input type="number" step="any" data-k="${k}" data-t="num" value="${v ?? ''}" class="${own === undefined ? 'inherit' : ''}" aria-label="${esc(t)} ${c}">`;
+        : isLenKey(c) ? `<input type="text" data-k="${k}" data-t="len" value="${esc(lenInput(v))}" class="len ${cls}" aria-label="${esc(t)} ${c}">`
+        : isAreaKey(c) ? `<input type="number" step="any" data-k="${k}" data-t="area" value="${v == null ? '' : U() === 'ft' ? Math.round(v * 10.7639) : v}" class="${cls}" aria-label="${esc(t)} ${c}">`
+        : `<input type="number" step="any" data-k="${k}" data-t="num" value="${v ?? ''}" class="${cls}" aria-label="${esc(t)} ${c}">`;
       h += `<td class="cell ${ch && own !== undefined ? 'changed' : ''}">${inp}</td>`;
     }
     h += `</tr>`;
   }
-  h += `</tbody></table></div><div class="addtype" style="margin-left:0;margin-top:10px"><input type="text" id="rtname" placeholder="New room type, e.g. pooja"><button id="rtadd">Add room type</button></div>`;
+  h += `</tbody></table></div><div class="cols" style="margin-top:10px"><input type="text" id="rtname" placeholder="New room type, like pooja"><button id="rtadd">Add room type</button></div>`;
   return h;
 }
 function adjacency() {
@@ -385,124 +802,105 @@ function adjacency() {
   if (S.changed.some(c => c.startsWith('adjacency'))) h += `<p><button data-reset="adjacency">↺ Back to the default connections</button></p>`;
   return h;
 }
-function renderRules() {
-  let h = `<p class="hint">Changes are saved to <code>${esc(S.files.rules)}</code> and used by Claude, the 3D view and every export. A dot marks what you've changed; ↺ puts it back.</p>
-  <div class="ruleio"><a href="/api/rules/download" download>Download my rules</a><button id="rulesload">Load rules from a file…</button><input type="file" id="rulesfile" accept=".yaml,.yml,text/yaml" hidden></div>
-  <p class="hint">Share rules with your team: download yours, and load someone else's file to use theirs (yours are kept as a .bak).</p>`;
+function rulesPage() {
+  const ed = S.editing_rules;
+  let h = `<div class="bar"><h2>Rules files</h2><button id="rfnew"><svg class="i" style="vertical-align:-4px"><use href="#i-plus"/></svg> New rules file</button></div>
+  <p class="hint">Each project picks one. Editing a rules file changes every project that uses it.</p><div style="max-width:720px">`;
+  for (const r of S.rules_files) {
+    const used = r.used_by.length ? `used by ${r.used_by.slice(0, 3).map(esc).join(', ')}${r.used_by.length > 3 ? ` and ${r.used_by.length - 3} more` : ''}` : 'not used by a project';
+    h += `<div class="rfile" aria-current="${r.name === ed}"><svg class="i"><use href="#i-ruler"/></svg><span><b>${esc(r.name)}</b><br><small class="hint">${used} · ${r.changes ? r.changes + ' change' + (r.changes > 1 ? 's' : '') + ' from the built-in rules' : 'the built-in rules'}</small></span>
+      <span class="acts">${r.name === ed ? '<span class="pill">editing below</span>' : `<button data-rfedit="${esc(r.name)}">Edit</button>`}<button data-rfcopy="${esc(r.name)}">Copy</button>${r.name === 'Default' ? '' : `<button data-rfrename="${esc(r.name)}">Rename</button><button data-rfdel="${esc(r.name)}">Delete</button>`}</span></div>`;
+  }
+  h += `</div><h3 style="margin-top:28px">${esc(ed)}</h3><p class="hint">Saved to <code>${esc(S.files.rules)}</code>. A dot marks what this file changes from the built-in rules; ↺ puts it back.</p>
+  <div class="ruleio"><a href="/api/rules/download?name=${encodeURIComponent(ed)}" download>Download</a><button id="rulesload">Load from a file…</button><input type="file" id="rulesfile" accept=".yaml,.yml,text/yaml" hidden></div>`;
   for (const [name, keys] of GROUPS) {
-    h += `<h2>${esc(name)}</h2>`;
+    h += `<h3>${esc(name)}</h3>`;
     if (keys === null) h += roomTable();
     else if (keys === 'adjacency') h += adjacency();
     else h += keys.flatMap(leaves).map(field).join('');
   }
-  $('p-rules').innerHTML = h;
+  return h;
 }
 function valueOf(el) {
   const t = el.dataset.t;
   if (t === 'bool') return el.checked;
+  if (t === 'len') { const v = parseLen(el.value); return v == null ? null : Math.round(v * 10) / 10; }
+  if (t === 'area') { if (el.value.trim() === '') return null; const n = Number(el.value); if (!Number.isFinite(n)) throw new Error('Enter a number.'); return U() === 'ft' ? Math.round(n / 10.7639 * 100) / 100 : n; }
   if (t === 'num') { if (el.value.trim() === '') return null; const n = Number(el.value); if (!Number.isFinite(n)) throw new Error('Enter a number.'); return n; }
   if (t === 'color') { const c = rgb(el.value); return el.dataset.a ? [...c, +el.dataset.a] : c; }
-  if (t === 'json') { try { return JSON.parse(el.value); } catch { throw new Error('That value must be written as a list, e.g. [1, 2]'); } }
+  if (t === 'json') { try { return JSON.parse(el.value); } catch { throw new Error('That value must be written as a list, like [1, 2]'); } }
   return el.value;
 }
-$('p-rules').addEventListener('change', async e => {
+function keepScroll(p) { const pg = $('page'), y = pg.scrollTop; return p.then(() => { renderPage(); pg.scrollTop = y; }).catch(() => { pg.scrollTop = y; }); }
+const ruleAct = (path, body, msg) => keepScroll(act(path, {...body, rules_file: S.editing_rules}, msg));
+$('page').addEventListener('change', async e => {
+  if (page !== 'rules') return;
+  if (e.target.id === 'rulesfile' && e.target.files[0]) {
+    const text = await e.target.files[0].text();
+    return keepScroll(act('/api/rules/load', {text}, `Loaded ${e.target.files[0].name} into ${S.editing_rules}`));
+  }
   const el = e.target.closest('[data-k]'); if (!el) return;
   let v; try { v = valueOf(el); } catch (x) { return say(x.message, 'bad'); }
-  const scroll = $('p-rules').scrollTop;
-  await act('/api/rule', {key: el.dataset.k, value: v}, `Saved ${el.dataset.k} = ${JSON.stringify(v)}`, {reload: true}).catch(() => {});
-  $('p-rules').scrollTop = scroll;
+  ruleAct('/api/rule', {key: el.dataset.k, value: v}, `${S.editing_rules}: saved ${el.dataset.k}`);
 });
-$('p-rules').addEventListener('click', async e => {
-  const scroll = $('p-rules').scrollTop;
-  const keep = p => p.then(() => { $('p-rules').scrollTop = scroll; }).catch(() => {});
-  const r = e.target.closest('[data-reset]');
-  if (r) return keep(act('/api/rule/reset', {key: r.dataset.reset}, `${r.dataset.reset} is back to the default`, {reload: true}));
+$('page').addEventListener('click', async e => {
+  if (page !== 'rules') return;
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.id === 'rulesload') return $('rulesfile').click();
+  if (t.id === 'rfnew' || t.dataset.rfcopy) {
+    const from = t.dataset.rfcopy || null;
+    const name = prompt(from ? `Name for the copy of ${from}` : 'Name for the new rules file (it starts as the built-in rules)', from ? `${from} copy` : '');
+    if (name) keepScroll(act('/api/rulesfile/new', {name, copy_from: from}, `Made the rules file ${name}`));
+    return;
+  }
+  if (t.dataset.rfedit) return keepScroll(act('/api/rulesfile/edit', {name: t.dataset.rfedit}, `Editing ${t.dataset.rfedit}`));
+  if (t.dataset.rfrename) {
+    const name = prompt(`New name for ${t.dataset.rfrename}`, t.dataset.rfrename);
+    if (name && name !== t.dataset.rfrename) keepScroll(act('/api/rulesfile/rename', {name: t.dataset.rfrename, new_name: name}, `Renamed it ${name}`));
+    return;
+  }
+  if (t.dataset.rfdel) {
+    const r = S.rules_files.find(x => x.name === t.dataset.rfdel);
+    if (confirm(`Delete the rules file "${r.name}"?${r.used_by.length ? ` ${r.used_by.length} project${r.used_by.length > 1 ? 's' : ''} using it go back to Default.` : ''}`))
+      keepScroll(act('/api/rulesfile/delete', {name: r.name}, `Deleted ${r.name}`));
+    return;
+  }
   const a = S.rules.adjacency;
-  const un = e.target.closest('[data-unpair]');
-  if (un) return keep(act('/api/rule', {key: 'adjacency.no_door_between', value: a.no_door_between.filter((_, i) => i !== +un.dataset.unpair)}, 'Connection allowed', {reload: true}));
-  if (e.target.id === 'pair') {
+  if (t.dataset.reset) return ruleAct('/api/rule/reset', {key: t.dataset.reset}, `${t.dataset.reset} is back to the default`);
+  if (t.dataset.unpair) return ruleAct('/api/rule', {key: 'adjacency.no_door_between', value: a.no_door_between.filter((_, i) => i !== +t.dataset.unpair)}, 'Connection allowed');
+  if (t.id === 'pair') {
     const p = [$('pa').value, $('pb').value];
     if (p[0] === p[1]) return say('Pick two different room types.', 'bad');
     if (a.no_door_between.some(x => x.includes(p[0]) && x.includes(p[1]))) return say('That pair is already forbidden.', 'bad');
-    return keep(act('/api/rule', {key: 'adjacency.no_door_between', value: [...a.no_door_between, p]}, `No door between ${p[0]} and ${p[1]}`, {reload: true}));
+    return ruleAct('/api/rule', {key: 'adjacency.no_door_between', value: [...a.no_door_between, p]}, `No door between ${p[0]} and ${p[1]}`);
   }
-  const en = e.target.closest('[data-entr]');
-  if (en) { const t = en.dataset.entr, cur = a.entrance_from; return keep(act('/api/rule', {key: 'adjacency.entrance_from', value: cur.includes(t) ? cur.filter(x => x !== t) : [...cur, t]}, 'Saved entrance rooms')); }
-  if (e.target.id === 'rtadd') {
+  if (t.dataset.entr) { const x = t.dataset.entr, cur = a.entrance_from; return ruleAct('/api/rule', {key: 'adjacency.entrance_from', value: cur.includes(x) ? cur.filter(y => y !== x) : [...cur, x]}, 'Saved entrance rooms'); }
+  if (t.id === 'rtadd') {
     const n = $('rtname').value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     if (!n) return say('Type a name for the room type.', 'bad');
     if (S.rules.room_types[n]) return say('That room type exists already.', 'bad');
-    return keep(act('/api/rule', {key: `room_types.${n}`, value: {fill: [225, 220, 210]}}, `Added room type ${n}. Claude can use it now.`));
+    return ruleAct('/api/rule', {key: `room_types.${n}`, value: {fill: [225, 220, 210]}}, `Added room type ${n}. Claude can use it now.`);
   }
 });
 
-// ---- files tab ------------------------------------------------------------------------------
-const ICON = {plan: 'PLAN', drawing: 'DXF', picture: 'PNG', '3D viewer': '3D', '3D model': 'GLB', 'BIM model': 'IFC', rules: 'YAML', document: 'DOC'};
-let F = null, fsig = '', current = null;
-const when = t => { const d = new Date(t), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : d.toLocaleDateString([], {day: 'numeric', month: 'short'}); };
-function renderFiles() {
-  let h = `<p class="hint">Everything in your plans folder, made by you or by Claude, newest first. Pick a file to see it.</p><p style="margin:0 0 14px"><button id="openfolder">Open plans folder</button></p>`;
-  if (!F.groups.length) h += `<p class="hint">Nothing here yet. Ask Claude to draw or import a plan; it appears here as soon as it is saved.</p>`;
-  for (const g of F.groups) {
-    h += `<div class="group"><h3>${esc(g.plan || g.group)}<small>${g.plan ? esc(g.group.split('/').pop()) + ' · ' : ''}${g.files.length} file${g.files.length > 1 ? 's' : ''}</small></h3><ul class="fl">`;
-    for (const f of g.files) h += `<li><button data-file="${esc(f.path)}" aria-current="${f.path === current}"><span class="ic">${esc(ICON[f.kind] || 'FILE')}</span><span class="nm" title="${esc(f.path)}">${esc(f.name)}</span><span class="tm">${when(f.modified)}</span></button></li>`;
-    h += `</ul></div>`;
-  }
-  h += `<p class="hint">Folder: <code>${esc(F.folder)}</code></p>`;
-  $('p-files').innerHTML = h;
-}
-function openFile(p) {
-  current = p;
-  $('fileview').src = '/file?path=' + encodeURIComponent(p);
-  for (const b of document.querySelectorAll('[data-file]')) b.setAttribute('aria-current', b.dataset.file === p);
-}
-async function loadFiles(first = false) {
-  try {
-    const d = await api('/api/files');
-    const sig = JSON.stringify(d);
-    if (sig === fsig) return;
-    fsig = sig; F = d; renderFiles();
-    const all = d.groups.flatMap(g => g.files);
-    if (first || (current && !all.some(f => f.path === current))) {
-      const pick = all.find(f => f.kind === 'plan') || all[0];
-      if (pick) openFile(pick.path); else $('fileview').srcdoc = '<p style="font:15px system-ui;padding:20px;color:#5f5f5f">Nothing in the plans folder yet.</p>';
-    }
-  } catch (e) { say('Could not list the files: ' + e.message, 'bad'); }
-}
-$('p-files').addEventListener('click', e => {
-  const b = e.target.closest('[data-file]'); if (b) return openFile(b.dataset.file);
-  if (e.target.id === 'openfolder') api('/api/folder/reveal', {}).then(() => say('Opened the plans folder', 'ok')).catch(x => say(x.message, 'bad'));
-});
-setInterval(() => { if (!document.hidden && !$('p-files').hidden) loadFiles(); }, 4000);  // Claude's new files show up by themselves
-window.addEventListener('message', e => {
-  if (e.origin === location.origin && e.data?.type === 'floorplan-plan-changed') api('/api/state').then(d => { S = d; render(); reloadView(); });
-  if (e.origin === location.origin && e.data?.type === 'floorplan-wide') document.body.classList.toggle('wide', !!e.data.on);
+// ---- units ------------------------------------------------------------------------------------
+for (const u of ['m', 'ft']) $('u-' + u).addEventListener('click', () => {
+  if (U() === u) return;
+  act('/api/settings', {units: u}, u === 'ft' ? 'Showing feet and inches. DXF exports are in inches now.' : 'Showing metres. DXF exports are in millimetres now.')
+    .then(() => { showStage(true); if (!$('fileview').hidden && current) openFile(current); }).catch(() => {});
 });
 
-// ---- rules: share ------------------------------------------------------------------------------
-$('p-rules').addEventListener('click', e => { if (e.target.id === 'rulesload') $('rulesfile').click(); });
-$('p-rules').addEventListener('change', async e => {
-  if (e.target.id !== 'rulesfile' || !e.target.files[0]) return;
-  const text = await e.target.files[0].text();
-  act('/api/rules/load', {text}, `Loaded rules from ${e.target.files[0].name}`, {reload: true}).catch(() => {});
-}, true);
-
-// ---- Claude ---------------------------------------------------------------------------------
+// ---- Claude Desktop ------------------------------------------------------------------------------
 function renderClaude() {
   const c = S.claude, on = c.connected;
-  $('claude').textContent = c.inside_claude ? 'Claude is using this' : on ? (c.extension ? `In Claude Desktop · extension ${c.extension_version ?? ''}` : 'In Claude Desktop') : 'Not in Claude Desktop yet';
+  $('claude').textContent = c.inside_claude ? 'Claude is using this' : on ? (c.extension ? `In Claude Desktop · ${c.extension_version ?? ''}` : 'In Claude Desktop') : 'Not in Claude Desktop yet';
   $('claude').className = 'chip' + (on ? ' on' : '');
   $('connect').hidden = on && !c.needs_update;
   $('connect').textContent = c.needs_update ? `Update Claude extension to ${c.app_version}` : c.can_install ? 'Install in Claude Desktop' : 'Add to Claude Desktop';
 }
 $('connect').addEventListener('click', async () => {
-  try {
-    const d = await act('/api/claude/connect', {}, 'Opening Claude Desktop…');
-    say(d.message, 'ok');
-    if (d.extension_file) showExtension(d);
-  } catch {}
+  try { const d = await act('/api/claude/connect', {}, 'Opening Claude Desktop…'); say(d.message, 'ok'); if (d.extension_file) showExtension(d); } catch {}
 });
-// the extension file, to install by hand when Claude Desktop doesn't open it (Windows may not know .mcpb files)
 function showExtension(d) {
   $('extmsg').textContent = d.opened
     ? "Claude Desktop didn't open? Install the extension by hand: in Claude Desktop open Settings, then Extensions, and drag this file onto that page (or use the Extensions menu, Install Extension, and pick it)."
@@ -519,38 +917,162 @@ async function copyText(text) {
   t.remove();
   if (!ok) throw new Error('copy failed');
 }
-$('extcopy').addEventListener('click', () => copyText($('extpath').textContent)
-  .then(() => say('Copied the extension file path', 'ok')).catch(() => say('Could not copy: select the path and press Ctrl+C', 'bad')));
+$('extcopy').addEventListener('click', () => copyText($('extpath').textContent).then(() => say('Copied the extension file path', 'ok')).catch(() => say('Could not copy: select the path and press Ctrl+C', 'bad')));
 $('extshow').addEventListener('click', () => api('/api/claude/reveal', {}).then(() => say('Showing the extension file', 'ok')).catch(x => say(x.message, 'bad')));
 $('extclose').addEventListener('click', () => { $('extbox').hidden = true; });
 setInterval(() => { if (!document.hidden && S) api('/api/state').then(d => { if (JSON.stringify(d.claude) !== JSON.stringify(S.claude)) { S.claude = d.claude; renderClaude(); } }).catch(() => {}); }, 5000);
 
+// ---- the Claude panel: the person's own Claude Code, with only the floor plan tools, one chat per project ----
+let C = {version: -1, items: [], running: false, turn_started: 0}, A = null, chatScope = null, chatAbort = null, doneSteps = 0;
+const md = s => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+function ideas() {
+  const ft = U() === 'ft';
+  if (!(page === 'project' && S?.project)) return [`Add a grey slate floor tile material, ${ft ? '2 ft' : '600 mm'} square`, `Make bedrooms at least ${ft ? '120 sq ft' : '11 m²'} in ${S?.editing_rules || 'Default'}`, 'Which rules have I changed from the built-in ones?'];
+  if (!S.plan.rel) return S.project.source_kind === 'html'
+    ? ['Use oak planks for every floor and white plaster walls', 'Give the bathrooms grey slate floors', 'What materials does this model use?']
+    : [`Draw a two-bedroom flat of about ${ft ? '750 sq ft' : '70 m²'} with an open kitchen`, `Draw a ${ft ? "30' × 40'" : '9 × 12 m'} house with three bedrooms and a stair`, 'Draw a studio flat with a balcony'];
+  return ['Check this plan against the rules and fix what fails', 'Furnish every room', 'Make a 3D model of it that opens in Revit'];
+}
+function chatGate() {
+  if (!A) return '<p class="hint">Looking for Claude Code…</p>';
+  const win = navigator.userAgent.includes('Windows');
+  if (!A.installed) return `<div class="gate"><h2>Claude Code needed</h2>
+    <p class="hint">This panel runs Claude Code on this computer, signed in with your own Claude account. It isn't installed yet. Open ${win ? 'PowerShell' : 'Terminal'}, run this once, then sign in when it asks:</p>
+    <div class="extrow"><code>${esc(A.install_command)}</code><button type="button" data-copy="${esc(A.install_command)}">Copy</button></div>
+    <p><button type="button" id="chatcheck">Check again</button></p></div>`;
+  if (!A.logged_in) return `<div class="gate"><h2>Sign in to Claude</h2>
+    <p class="hint">Claude Code is here but not signed in. A window opens, then your browser: sign in with your Claude account and come back.</p>
+    <p class="cols"><button type="button" class="primary" id="chatlogin">Sign in to Claude</button><button type="button" id="chatcheck">I've signed in</button></p></div>`;
+  return '';
+}
+function renderChat() {
+  const log = $('chatlog'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const ready = !!(A && A.installed && A.logged_in);
+  $('chatfor').textContent = S?.project && page === 'project' ? S.project.name : 'Library';
+  let h = chatGate();
+  if (ready && !C.items.length) h += `<div class="gate"><h2>${S?.project && page === 'project' ? 'Ask Claude about ' + esc(S.project.name) : 'Ask Claude about the library'}</h2>
+    <p class="hint">${S?.project && page === 'project' ? 'Claude works on this project only, with the Floorplan CAD tools and nothing else. What it makes is saved in the project and shown in the middle.' : 'Claude can add materials and change the rules files here. To draw a plan, open a project first.'}${A.account ? ` Signed in as ${esc(A.account)}.` : ''}</p>
+    <div class="ideas">${ideas().map(i => `<button type="button" data-idea="${esc(i)}">${esc(i)}</button>`).join('')}</div></div>`;
+  for (const it of C.items) {
+    if (it.kind === 'user') h += `<p class="msg user">${esc(it.text)}</p>`;
+    else if (it.kind === 'text') h += `<p class="msg">${md(it.text.trim())}</p>`;
+    else if (it.kind === 'error') h += `<p class="msg error" role="alert">${esc(it.text)}</p>`;
+    else if (it.kind === 'note') h += `<p class="msg note">${esc(it.text)}</p>`;
+    else if (it.kind === 'tool') h += `<div class="step ${esc(it.state)}"><div class="row"><span class="dot" aria-hidden="true"></span><b>${esc(it.name)}</b><span title="${esc(it.detail)}">${esc(it.detail)}</span></div>`
+      + (it.note ? `<span class="why">${esc(it.note)}</span>` : '')
+      + (it.images.length ? `<div class="pics">${it.images.map(k => `<button type="button" data-img="${esc(k)}" aria-label="Show this picture large"><img src="/api/assistant/image/${esc(k)}?scope=${encodeURIComponent(chatScope || '')}" alt="Picture from ${esc(it.name)}"></button>`).join('')}</div>` : '') + `</div>`;
+  }
+  const last = C.items[C.items.length - 1];
+  if (C.running && (!last || last.kind !== 'text')) h += '<p class="msg note">Claude is working…</p>';
+  log.innerHTML = h;
+  $('chatin').disabled = !ready; $('chatsend').disabled = !ready;
+  $('chatin').placeholder = S?.project && page === 'project' ? `Ask Claude about ${S.project.name}` : 'Ask Claude about materials or rules';
+  $('chatsend').hidden = C.running; $('chatstop').hidden = !C.running;
+  $('chatnew').disabled = C.running || !C.items.length;
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+async function loadAssistant(refresh = false) {
+  try { A = await api('/api/assistant/status' + (refresh ? '?refresh=1' : '')); } catch { A = {available: false}; }
+  if (!A.available) { document.querySelector('aside.chat').hidden = true; document.querySelector('main').style.setProperty('--cw', '0px'); return; }
+  renderChat();
+  switchChat();
+}
+function scopeNow() { return page === 'project' && S?.project ? S.project.id : ''; }
+function switchChat() {  // each project has its own chat; the library has one too
+  if (!A || !A.available) return;
+  const s = scopeNow();
+  if (s === chatScope) return renderChat();
+  chatScope = s; C = {version: -1, items: [], running: false, turn_started: 0}; doneSteps = 0;
+  chatAbort?.abort();
+  renderChat();
+  waitForChat(s);
+}
+async function waitForChat(scope) {  // the program answers when something changes (or after 20 s)
+  const ctl = chatAbort = new AbortController();
+  while (!ctl.signal.aborted && scope === chatScope) {
+    try {
+      const d = await api(`/api/assistant?since=${C.version}&scope=${encodeURIComponent(scope)}`, undefined, {signal: ctl.signal});
+      if (scope === chatScope && d.version !== C.version) onChat(d);
+    } catch { if (ctl.signal.aborted) return; await new Promise(r => setTimeout(r, 3000)); }
+  }
+}
+function onChat(d) {
+  const was = C.running, first = C.version === -1;
+  C = d; renderChat();
+  if (first) { $('chatlog').scrollTop = $('chatlog').scrollHeight; doneSteps = d.items.filter(i => i.kind === 'tool' && i.state !== 'running').length; return; }
+  const done = d.items.filter(i => i.kind === 'tool' && i.state !== 'running').length;
+  if (done !== doneSteps || (was && !d.running)) { doneSteps = done; showNewest(d.turn_started); }
+  if (was && !d.running) api('/api/state').then(s => { S = s; render(); if (page === 'project' && mtab === 'materials') showStage(true); }).catch(() => {});
+}
+async function showNewest(since) {  // what Claude just saved, in the middle
+  if (page !== 'project' || !S?.project) return;
+  try {
+    const d = await api('/api/files');
+    const sig = JSON.stringify(d);
+    if (sig !== fsig) { fsig = sig; F = d; if (mtab === 'files') renderMid(); }
+    if (mtab !== 'files') return;
+    const fresh = d.groups.flatMap(g => g.files).filter(f => Date.parse(f.modified) / 1000 >= since - 2)
+      .sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified));
+    if (!fresh.length) return;
+    const pick = fresh.find(f => f.kind === 'plan') || fresh[0];
+    if (pick.path === current) $('fileview').contentWindow?.location.reload(); else openFile(pick.path);
+  } catch {}
+}
+$('chatform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const text = $('chatin').value.trim();
+  if (!text || C.running) return;
+  try { const d = await api('/api/assistant/send', {text, scope: chatScope || ''}); $('chatin').value = ''; if (d.chat.scope === chatScope) onChat(d.chat); }
+  catch (x) { say(x.message, 'bad'); }
+});
+$('chatin').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('chatform').requestSubmit(); } });
+$('chatstop').addEventListener('click', () => api('/api/assistant/stop', {scope: chatScope || ''}).catch(x => say(x.message, 'bad')));
+$('chatnew').addEventListener('click', () => api('/api/assistant/new', {scope: chatScope || ''}).then(d => { onChat(d.chat); $('chatin').focus(); }).catch(x => say(x.message, 'bad')));
+let loginWatch = null;
+$('chatlog').addEventListener('click', e => {
+  const idea = e.target.closest('[data-idea]');
+  if (idea) { $('chatin').value = idea.dataset.idea; return $('chatform').requestSubmit(); }
+  const img = e.target.closest('[data-img]');
+  if (img) {
+    if (page === 'project' && mtab !== 'files') { mtab = 'files'; renderMid(); showStage(); }
+    current = null; $('fileview').hidden = false; $('view').hidden = true; $('page').hidden = true;
+    $('fileview').srcdoc = `<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#fff"><img src="/api/assistant/image/${encodeURIComponent(img.dataset.img)}?scope=${encodeURIComponent(chatScope || '')}" style="max-width:100%;max-height:100vh" alt="Picture from Claude"></body>`;
+    return;
+  }
+  const copy = e.target.closest('[data-copy]');
+  if (copy) return copyText(copy.dataset.copy).then(() => say('Copied', 'ok')).catch(() => say('Could not copy: select it and press Ctrl+C', 'bad'));
+  if (e.target.id === 'chatcheck') { A = null; renderChat(); return loadAssistant(true); }
+  if (e.target.id === 'chatlogin') {
+    api('/api/assistant/login', {}).then(d => say(d.message, 'ok')).catch(x => say(x.message, 'bad'));
+    clearInterval(loginWatch);
+    let n = 0;  // notice the sign-in by itself for the next few minutes
+    loginWatch = setInterval(() => { if (++n > 45 || A?.logged_in) return clearInterval(loginWatch); loadAssistant(true); }, 4000);
+  }
+});
+
 // ---- shell ----------------------------------------------------------------------------------
 function render() {
   if (!S) return;
+  for (const u of ['m', 'ft']) $('u-' + u).setAttribute('aria-pressed', U() === u);
+  $('crumb').textContent = '/ ' + (page === 'project' ? (S.project?.name || 'No project open') : page === 'other' ? 'Other files' : page === 'materials' ? 'Library / Materials' : page === 'rules' ? 'Library / Rules files' : 'New project');
+  renderSide();
   renderClaude();
-  $('plan').innerHTML = S.plans.map(p => `<option value="${esc(p.file)}" ${p.file === S.plan.file ? 'selected' : ''}>${esc(p.name)} · ${p.rooms} rooms</option>`).join('');
-  renderMaterials();
-  renderRules();
+  renderMid();
+  if (!$('page').hidden) renderPage();
+  renderChat();
 }
-for (const t of document.querySelectorAll('[role=tab]')) t.addEventListener('click', () => {
-  for (const x of document.querySelectorAll('[role=tab]')) { x.setAttribute('aria-selected', x === t); $(x.getAttribute('aria-controls')).hidden = x !== t; }
-  const files = t.id === 't-files';
-  $('fileview').hidden = !files; $('view').hidden = files; $('planpick').hidden = files;
-  if (files) loadFiles();
-});
-$('planpick').hidden = true;
-$('plan').addEventListener('change', e => act('/api/plan', {file: e.target.value}, 'Showing ' + e.target.selectedOptions[0].textContent, {reload: true}).catch(() => {}));
-$('reveal').addEventListener('click', () => api('/api/reveal', {}).then(() => say('Opened the settings folder', 'ok')).catch(x => say(x.message, 'bad')));
-// the viewer only carries the materials it uses; once it loads, send it the whole library
-$('view').addEventListener('load', () => api('/api/look').then(restyle).catch(() => {}));
-const want = new URLSearchParams(location.search).get('file');
-loadFiles(!want);
-if (want) openFile(want);
-const wantTab = {materials: 't-mat', rules: 't-rules'}[new URLSearchParams(location.search).get('tab')];
-if (wantTab) $(wantTab).click();  // ?tab=rules or ?tab=materials opens that tab
-api('/api/state').then(d => { S = d; render(); say(`Plans folder: ${S.files.plans_folder}`); })
-  .catch(e => say('Could not reach the program: ' + e.message, 'bad'));
+$('view').addEventListener('load', () => api('/api/look').then(restyle).catch(() => {}));  // the viewer carries only the materials it uses
+const q = new URLSearchParams(location.search);
+api('/api/state').then(d => {
+  S = d;
+  if (S.sidebar === 'closed') document.body.classList.add('closed');
+  const want = q.get('file'), tab = q.get('tab');
+  if (tab === 'materials' || tab === 'rules') { if (S.project) mtab = tab; else page = tab; }
+  render(); showStage(true);
+  if (S.project) loadFiles(!want).then(() => { if (want) openFile(want); });
+  say(S.project ? `${S.project.name} · ${S.files.plans_folder}` : `Plans folder: ${S.files.plans_folder}`);
+  loadAssistant();
+}).catch(e => say('Could not reach the program: ' + e.message, 'bad'));
 </script>
 </body>
 </html>

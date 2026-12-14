@@ -7,6 +7,7 @@ import datetime as dt
 import hashlib
 import html
 import json
+import functools
 import re
 from collections import Counter
 from pathlib import Path
@@ -71,7 +72,7 @@ def _walk(base: Path):
         except OSError:
             continue
         for p in entries:
-            if p.name.startswith(".") or p.is_symlink():
+            if p.name.startswith(".") or p.is_symlink() or p.name == "project.json":  # a project's settings, not a file of it
                 continue
             if p.is_dir():
                 if depth + 1 < MAX_DEPTH and p.name not in SKIP_DIRS and p.name != "node_modules":
@@ -201,8 +202,80 @@ def _drawing(p: Path) -> dict:
     count(msp)
     ext = bbox.extents(msp, fast=True)
     units = {0: "not set", 1: "inches", 2: "feet", 4: "mm", 5: "cm", 6: "m"}.get(doc.header.get("$INSUNITS", 0), "other")
+    solids = sum(1 for e in msp.query(" ".join(SOLID_TYPES)) if e.dxftype() != "POLYLINE" or e.is_poly_face_mesh)
     return {"units": units, "entities": sum(layers.values()), "layers": dict(layers.most_common(25)),
-            "extents": [round(ext.size.x, 1), round(ext.size.y, 1)] if ext.has_data else None}
+            "extents": [round(ext.size.x, 1), round(ext.size.y, 1)] if ext.has_data else None,
+            "three_d": solids > 0, "solids": solids}
+
+
+# ---- 3D DXF files (a MESH per part, as export_3d and "Download 3D as CAD" write them) ----------------------
+SOLID_TYPES = ("MESH", "3DFACE", "POLYLINE")  # POLYLINE only counts when it is a polyface mesh
+
+
+@functools.lru_cache(maxsize=256)
+def _is_3d_dxf(path: str, mtime_ns: int) -> bool:  # mtime in the key: a file saved again is looked at again
+    return bool(_drawing(Path(path)).get("three_d"))
+
+
+def dxf_model(p: Path):
+    """The 3D parts of a DXF as a Model3D, so it can be pictured in 3D. Drawn flat from above, a mesh is only a
+    tangle of triangle edges, which is why a 3D DXF looked broken in the app."""
+    import ezdxf
+    import numpy as np
+    import trimesh
+    from ezdxf import colors
+
+    from .model3d import Model3D, Part
+
+    doc = ezdxf.readfile(str(p))
+    scale = {1: 25.4, 2: 304.8, 5: 10.0, 6: 1000.0}.get(doc.header.get("$INSUNITS", 4), 1.0)  # to mm
+
+    def rgba(e) -> tuple[int, int, int, int]:
+        if e.dxf.hasattr("true_color"):
+            c = colors.int2rgb(e.dxf.true_color)
+        else:
+            layer = doc.layers.get(e.dxf.layer) if e.dxf.layer in doc.layers else None
+            c = layer.rgb if layer is not None and layer.rgb else colors.aci2rgb(max(1, min(255, layer.color if layer else 7)))
+            if c == (255, 255, 255):
+                c = (200, 200, 200)
+        a = 255
+        try:
+            if e.transparency:
+                a = int(round(255 * (1 - e.transparency)))
+        except AttributeError:
+            pass
+        return (int(c[0]), int(c[1]), int(c[2]), a)
+
+    def tris(faces):
+        for f in faces:
+            for i in range(1, len(f) - 1):  # a fan: quads and n-gons become triangles
+                yield (f[0], f[i], f[i + 1])
+
+    parts = []
+    for e in doc.modelspace():
+        kind = e.dxftype()
+        if kind == "MESH":
+            v, f = np.array(e.vertices, float), list(tris(e.faces))
+        elif kind == "3DFACE":
+            pts = [tuple(e.dxf.get(f"vtx{i}")) for i in range(4)]
+            if pts[3] == pts[2]:
+                pts = pts[:3]
+            v, f = np.array(pts, float), list(tris([list(range(len(pts)))]))
+        elif kind == "POLYLINE" and e.is_poly_face_mesh:
+            from ezdxf.render import MeshBuilder
+
+            mb = MeshBuilder.from_polyface(e)
+            v, f = np.array(mb.vertices, float), list(tris(mb.faces))
+        else:
+            continue
+        if not len(v) or not f:
+            continue
+        mesh = trimesh.Trimesh(v * scale, np.array(f), process=False)
+        parts.append(Part(name=e.dxf.layer, kind=e.dxf.layer.lower(), mesh=mesh, rgba=rgba(e)))
+    if not parts:
+        return None
+    top = float(max(pp.mesh.bounds[1][2] for pp in parts))
+    return Model3D(parts=parts, top=top)
 
 
 def _ifc(p: Path) -> dict:
@@ -266,11 +339,24 @@ def picture(p: Path, view: str = "dollhouse", three_d: bool = False) -> Path | N
     if k == "picture":
         return p
     if k == "drawing" and p.suffix.lower() == ".dxf":
-        out = _cache(p, "dxf")
+        from .render3d import VIEWS
+
+        if view in VIEWS and _is_3d_dxf(str(p), p.stat().st_mtime_ns):  # a 3D DXF: drawn in 3D, like the plan's own 3D pictures
+            out = _cache(p, f"dxf3d-{view}")
+            if not out.exists():
+                from .render3d import render_png as render3d
+
+                model = dxf_model(p)
+                if model is None:
+                    return None
+                render3d(model, out, view=view, title=p.stem, labels=False)
+            return out
+        style = "bw" if view == "bw" else "color"  # the file's own colours, or black lines on white
+        out = _cache(p, f"dxf-{style}")
         if not out.exists():
             from .importer import drawing_picture
 
-            drawing_picture(p, out)
+            drawing_picture(p, out, style=style)
         return out
     plan_file = p if k == "plan" else sibling_plan(p) if k in ("3D viewer", "3D model", "BIM model") else None
     if plan_file is None or not _plan_name(plan_file):
@@ -280,7 +366,7 @@ def picture(p: Path, view: str = "dollhouse", three_d: bool = False) -> Path | N
 
     plan, rules = Plan.load(plan_file), load_rules()
     if k == "plan" and not three_d:
-        out = _cache(plan_file, "2d")
+        out = _cache(plan_file, f"2d-{rules.get('units', 'm')}")  # labels follow the units
         if not out.exists():
             from .export import render_png
 

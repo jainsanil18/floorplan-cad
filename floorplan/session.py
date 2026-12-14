@@ -21,8 +21,9 @@ from .model import (
     storey_count, storey_name,
 )
 from .stairs import SHAPES, stair_geom
-from .paths import default_workdir, user_rules_file  # noqa: F401 - default_workdir is re-exported
+from .paths import default_workdir  # noqa: F401 - default_workdir is re-exported
 from .rules import load_rules
+from .rules import stamp as rules_stamp
 from .validate import door_default_width, summarize, validate
 
 
@@ -40,9 +41,13 @@ class PlanSession:
         self.path: Path | None = None
 
     @staticmethod
-    def _stamp() -> float:
-        f = user_rules_file()
-        return f.stat().st_mtime_ns if f.exists() else 0
+    def _stamp() -> tuple:
+        return rules_stamp()
+
+    def _here(self, path: str | Path) -> Path:
+        """A path as given: relative ones are in the plans folder (not wherever the program was started)."""
+        p = Path(path).expanduser()
+        return p if p.is_absolute() else self.workdir / p
 
     def refresh_rules(self) -> None:
         """Pick up changes made in the Studio (or by hand) to the user's rules file since the last call."""
@@ -62,10 +67,15 @@ class PlanSession:
         return {"created": name, "saved_to": str(self.path), "rules_file": self.rules_file or "built-in defaults"}
 
     def open_plan(self, path: str) -> dict:
-        if Path(path).suffix.lower() == ".dxf":
-            return self.import_dxf(path)
-        self.plan = Plan.load(path)
-        self.path = Path(path)
+        p = self._here(path)
+        if not p.exists() and not Path(path).is_absolute():  # a file name only: find it in the plans folder
+            hits = [h for h in self.workdir.rglob(Path(path).name) if ".cache" not in h.parts and "Studio" not in h.parts][:2]
+            if len(hits) == 1:
+                p = hits[0]
+        if p.suffix.lower() == ".dxf":
+            return self.import_dxf(str(p))
+        self.plan = Plan.load(p)
+        self.path = p
         return self.describe()
 
     def import_dxf(self, path: str, layer: str | None = None, units: str | None = None, walls: str = "auto",
@@ -73,6 +83,8 @@ class PlanSession:
         """Start a new plan from a DXF drawing: rooms, and for drawings whose walls are lines also doors,
         windows and the staircase. picture: also draw the original with the rooms found on top."""
         from .importer import drawing_picture, import_dxf
+
+        path = str(self._here(path))
 
         self.plan, report = import_dxf(path, self.rules, layer=layer, units=units, walls=walls, split_storeys=split_storeys,
                                        name=name, method=method)
@@ -90,7 +102,7 @@ class PlanSession:
 
     def save_plan(self, path: str | None = None) -> dict:
         if path:
-            self.path = Path(path)
+            self.path = self._here(path)
         self.path = self.path or self.workdir / f"{_slug(self.plan.name)}.json"
         self.plan.save(self.path)
         return {"saved_to": str(self.path)}
@@ -405,7 +417,7 @@ class PlanSession:
 
     # ---- output ---------------------------------------------------------------
     def preview(self, path: str | None = None, dpi: int = 110) -> Path:
-        p = Path(path) if path else self.workdir / f"{_slug(self.plan.name)}.png"
+        p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}.png"
         return render_png(self.plan, self.rules, p, dpi=dpi)
 
     def export(self, path: str | None = None, fmt: str = "dxf", force: bool = False) -> dict:
@@ -413,7 +425,7 @@ class PlanSession:
         if not s["ok"] and not force:
             return {"exported": False, "reason": f"{s['error_count']} rule errors; fix them or pass force=true", "errors": s["errors"]}
         fmt = fmt.lower()
-        p = Path(path) if path else self.workdir / f"{_slug(self.plan.name)}.{fmt}"
+        p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}.{fmt}"
         if fmt == "dxf":
             export_dxf(self.plan, self.rules, p)
         elif fmt == "dwg":
@@ -441,7 +453,7 @@ class PlanSession:
         where = f" {storey_name(self.plan, st)}" if multi and cut_height_mm else ""
         cut = f",{where} cut at {cut_height_mm:.0f} mm" if cut_height_mm else ""
         tag = f"-{st}" if multi and cut_height_mm else ""
-        p = Path(path) if path else self.workdir / f"{_slug(self.plan.name)}-3d-{view}{tag}.png"
+        p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-3d-{view}{tag}.png"
         return render_png_3d(model, p, view=view, title=f"{self.plan.name}{cut}")
 
     def export_3d(self, fmt: str = "html", path: str | None = None, force: bool = False, inline_engine: bool = True) -> dict:
@@ -452,7 +464,7 @@ class PlanSession:
         ext = {"html": "-3d.html", "glb": ".glb", "ifc": ".ifc", "dxf": "-3d.dxf"}
         if fmt not in ext:
             raise ValueError("format must be html, glb, ifc or dxf")
-        p = Path(path) if path else self.workdir / f"{_slug(self.plan.name)}{ext[fmt]}"
+        p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}{ext[fmt]}"
         if fmt == "html":
             export_html(self.plan, self.rules, p, inline_engine=inline_engine, rules_name=self._rules_name())
         elif fmt == "glb":
@@ -468,7 +480,7 @@ class PlanSession:
     def open_3d(self, path: str | None = None) -> dict:
         """Write the interactive 3D viewer and open it in the default browser. Viewing is never blocked by rule errors."""
         s = self.check()
-        p = Path(path) if path else self.workdir / f"{_slug(self.plan.name)}-3d.html"
+        p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-3d.html"
         export_html(self.plan, self.rules, p, rules_name=self._rules_name())
         opened = False
         if not os.environ.get("FLOORPLAN_NO_BROWSER"):

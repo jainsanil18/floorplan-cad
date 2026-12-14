@@ -80,6 +80,7 @@ def model_json(plan: Plan, rules: dict, rules_name: str = "defaults", texture_ur
     return {
         "name": plan.name,
         "rules": rules_name,
+        "units": rules.get("units", "m"),
         "height": m.top / 1000,
         "door_height": rules["model3d"]["door_height_mm"] / 1000,
         "bounds": [[lo[0] / 1000, lo[2] / 1000, -hi[1] / 1000], [hi[0] / 1000, hi[2] / 1000, -lo[1] / 1000]],

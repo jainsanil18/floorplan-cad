@@ -203,7 +203,7 @@ from jsDelivr instead.
 The app shows every file you and Claude made, and everything the engine follows. The program serves it
 from your own computer; nothing goes online. To open it:
 
-* open **Floorplan CAD**, the app (from the `.dmg` on a Mac, from `FloorplanCAD-0.3.1-Setup.exe` on Windows):
+* open **Floorplan CAD**, the app (from the `.dmg` on a Mac, from `FloorplanCAD-0.3.2-Setup.exe` on Windows):
   it opens in its own window,
 * double-click the command-line program (`FloorplanCAD.exe` or `FloorplanCAD`): it opens in your browser,
 * `FloorplanCAD studio [plan.json]` (in your browser), or
@@ -212,47 +212,70 @@ from your own computer; nothing goes online. To open it:
 The top bar shows whether Claude Desktop can use the program. If it can't yet, **Add to Claude Desktop**
 sets it up; then quit and reopen Claude Desktop. (Installing the `.mcpb` extension does the same.)
 
-It has three tabs:
+The window has three columns. The left one folds down to icons with the button at its bottom, and the
+app remembers how you left it.
 
-* **Files:**
-  * Everything in your plans folder (`Documents/Floorplans`), grouped by plan, newest first. Files
-    Claude saves show up within a few seconds.
-  * Each file has its own page:
-    * a **plan**: the drawing as AutoCAD will show it, the live 3D model, rooms with areas, and the rule
-      check;
-    * a **DXF**: the drawing rendered, with its units and layers;
-    * a **3D viewer** (`.html`): the viewer itself, or full screen;
-    * a **GLB or IFC**: what it holds, and the plan it was made from in 3D;
-    * a **picture**: the picture.
-  * Every page has Download and Show in folder. **Use in Materials and Rules** puts a plan in the other
-    two tabs' 3D view.
+* **Projects** (left): one folder per job in your plans folder (`Documents/Floorplans`). **+** makes one:
+  * **from a DXF drawing**: its rooms, walls, doors, windows and stair are read into a plan;
+  * **from a 3D HTML file** made by this program: you can change its materials, and they are saved
+    back into the file, so it looks the same when you send it to someone;
+  * **empty**: ask Claude to draw the plan.
 
-* **Materials:**
-  * Pick what each part of the building is made of: walls, floors, door leaves, window glass, stairs,
-    railings and slab edges.
-  * Floors can differ by room, for example oak planks everywhere but anti-skid tiles in bathrooms.
-  * The library starts with 22 materials: plaster, brick, concrete, vitrified, anti-skid and terracotta
-    tiles, oak and walnut planks, marble, kota stone, granite, sandstone, teak, oak, laminate, three kinds
-    of glass, and steel. Each is drawn by code, so they tile seamlessly and cost nothing to ship.
-  * **Add your own:** upload a photo of a texture, such as a tile sample or a wood board, or make one from
-    a pattern (wood, planks, tiles, bricks, marble, speckle, brushed metal, noise, solid) in your own
-    colours. Say how big one repeat is in real life, and the 3D model shows it at that size.
-  * Clicking a material changes the 3D view straight away.
-* **Rules:**
-  * Every rule as a form: walls, heights, doors and windows, stairs, labels, drawing, CAD layers.
-  * Room types are an editable table with colours, minimum areas and widths, window ratios and door
-    widths, and you can add new room types.
-  * There is also a list of which rooms may not connect, and which rooms the entrance should open from.
-  * Changed values are marked, and ↺ puts each one back.
-  * **Download my rules** saves your changes as a file; **Load rules from a file** uses someone else's.
-    A loaded file is checked first (it must draw and check a plan) and your old rules are kept as
-    `rules.yaml.bak`. This is how a team shares one set of rules.
+  A project folder holds the source file, the plan, every export, and `project.json` with the project's
+  own materials and the rules file it uses. **Other files** lists what's outside any project (older
+  plans, or what Claude Desktop made); **Make project** moves a plan and its files into a project.
+* **The open project** (middle), with its tabs along the top:
+  * **Files:** a dropdown of the project's files, grouped by plan, and the chosen file below it at full
+    width. Files Claude saves show up within a few seconds.
+  * **Materials:** what each part of the building is made of: walls, floors, door leaves, window glass,
+    stairs, railings, slab edges, furniture. Floors can differ by room, for example oak planks
+    everywhere but anti-skid tiles in bathrooms. The choices belong to this project only, and the 3D
+    view beside them changes straight away.
+  * **Rules:** which rules file the project uses, and its main sizes. **Edit** opens that file in the
+    library.
 
-Your changes are saved in `Floorplans/Studio/rules.yaml`, with uploaded images in
-`Floorplans/Studio/textures/`. Claude reads the same file, so whatever you set in the Studio, Claude
-follows on its next step. Claude can also do all of this for you: "use white marble for the floors and
-grey anti-skid tiles in the bathrooms", "make a herringbone-ish grey oak floor", "use the tile photo at
-C:\Users\me\Pictures\tile.jpg for the kitchen", or "bedrooms must be at least 11 m²".
+  Each file has its own page:
+  * a **plan**: the drawing as AutoCAD will show it, the live 3D model, rooms with areas, and the rule
+    check;
+  * a **DXF**: the drawing rendered in its own colours or in black and white, with its units and layers;
+  * a **3D viewer** (`.html`): the viewer itself, or full screen;
+  * a **GLB or IFC**: what it holds, and the plan it was made from in 3D;
+  * a **picture**: the picture.
+
+  Every page has Download and Show in folder.
+* **Claude** (right): Claude Code, running on your computer with your own Claude account, with only the
+  Floorplan CAD tools. Each project has its own chat, and Claude works in that project's folder with its
+  materials and rules. What it saves opens in the middle. If Claude Code isn't installed or signed in,
+  the panel shows the one command to run, or a **Sign in** button.
+
+The **library** (left, under Library) is shared by every project:
+
+* **Materials:** 27 to start with: plaster, brick, concrete, vitrified, anti-skid and terracotta tiles,
+  oak and walnut planks, marble, kota stone, granite, sandstone, teak, laminate, glass, steel, fabrics
+  and more. Each is drawn by code, so they tile seamlessly and cost nothing to ship. **Add your own:**
+  upload a photo of a texture, such as a tile sample or a wood board, or make one from a pattern (wood,
+  planks, tiles, bricks, marble, speckle, brushed metal, noise, solid) in your own colours. Say how big
+  one repeat is in real life, and the 3D model shows it at that size.
+* **Rules files:** **Default**, plus any you make (**New**, **Copy**, **Rename**, **Delete**), such as
+  one per client or per building code. Each project picks one; editing a rules file changes every project
+  that uses it. Every rule is a form: walls, heights, doors and windows, stairs, labels, drawing, CAD
+  layers. Room types are an editable table (colours, minimum areas and widths, window ratios, door
+  widths), and you can add new ones. There is also a list of which rooms may not connect, and which rooms
+  the entrance should open from. Changed values are marked, and ↺ puts each one back. **Download** saves a
+  rules file; **Load from a file** uses someone else's (it is checked first: it must draw and check a
+  plan). This is how a team shares one set of rules.
+
+**Units:** the **m | ft** switch at the top shows and takes every size in metres (and millimetres) or in
+feet and inches. In feet you can type `12'-6"`, `12' 6"`, `150"` or `4½"`; a bare number means inches,
+and `3.8 m` still works. Room labels, dimensions and areas follow (sq ft), and DXF exports are drawn in
+inches with architectural units, so AutoCAD measures in feet and inches.
+
+The library is saved in `Floorplans/Studio`: `materials.yaml`, `rules.yaml` (Default), `rules/*.yaml`
+(the others), `textures/` (uploaded images) and `settings.json` (units, the last project). Claude reads
+the same files, so whatever you set in the app, Claude follows on its next step. Claude can also do all
+of this for you: "use white marble for the floors and grey anti-skid tiles in the bathrooms", "make a
+herringbone-ish grey oak floor", "use the tile photo at C:\Users\me\Pictures\tile.jpg for the kitchen",
+or "bedrooms must be at least 11 m²".
 
 Textures appear in the interactive 3D viewer (`.html`) and in GLB files. The PNG previews use each
 material's average colour. IFC keeps plain colours.
@@ -266,8 +289,8 @@ layer names, label format (sq ft), bedroom fill and minimum area, and adds a for
 ![custom rules](examples/two-bed-flat-custom.png)
 
 Point the engine at it with `FLOORPLAN_RULES=path/to/rules.yaml`, or pass `rules_file` to `new_plan`.
-The order is: built-in defaults, then your Studio changes (`Floorplans/Studio/rules.yaml`), then a
-plan's own rules file.
+The order is: built-in defaults, then the library's materials, then the project's rules file
+(`Floorplans/Studio/rules.yaml` for Default), then the project's own materials, then a plan's own rules file.
 
 The default room minimums are placeholders loosely based on India's NBC 2016. Check them
 against the code that applies to your site.
@@ -298,7 +321,7 @@ against the code that applies to your site.
 
 ## The Windows app: Floorplan CAD
 
-`FloorplanCAD-0.3.1-Setup.exe` is the only thing to install on Windows. It works just like the Mac app.
+`FloorplanCAD-0.3.2-Setup.exe` is the only thing to install on Windows. It works just like the Mac app.
 [docs/Floorplan-CAD-Windows-guide.pdf](docs/Floorplan-CAD-Windows-guide.pdf) walks a Windows user through installing it,
 connecting Claude and working with both. Rebuild it with `uv run --with reportlab python scripts/make_windows_guide.py`.
 
@@ -309,7 +332,7 @@ connecting Claude and working with both. Rebuild it with `uv run --with reportla
   * On a PC without it, the app opens in your browser instead and says why.
 * **Install in Claude Desktop** in the top bar installs the Claude extension carried inside the app.
   Claude Desktop shows its install box with the plans folder filled in; click Install.
-* **Updating:** run the new Setup over the old one. Then click **Update it to 0.3.1** if the window shows it.
+* **Updating:** run the new Setup over the old one. Then click **Update it to 0.3.2** if the window shows it.
 * **Uninstalling:** Settings → Apps → Floorplan CAD. Your plans folder is left alone.
 * **First time only:** the installer isn't signed with a code-signing certificate, so SmartScreen may say
   "Windows protected your PC". Click **More info** → **Run anyway**.
@@ -321,7 +344,7 @@ It ships as one self-contained program. It needs no Python, and Claude Desktop s
 
 | Do this | What happens |
 |---|---|
-| Double-click **`FloorplanCAD-0.3.1-win32.mcpb`** | Claude Desktop installs it as an extension and asks where to save plans |
+| Double-click **`FloorplanCAD-0.3.2-win32.mcpb`** | Claude Desktop installs it as an extension and asks where to save plans |
 | *or* double-click **`FloorplanCAD.exe`** | Opens the app in your browser; **Add to Claude Desktop** there (or **1** in the window) adds it to Claude Desktop's config, saving plans in `Documents\Floorplans`; restart Claude Desktop |
 | `FloorplanCAD.exe mcp` | The MCP server itself, which is what Claude runs |
 | `FloorplanCAD.exe import plan.dxf --view` | Import a drawing and open it in 3D, no Claude needed |
