@@ -40,6 +40,6 @@ body:
     id: version
     attributes:
       label: Floorplan CAD version
-      placeholder: "0.3.2"
+      placeholder: "0.3.3"
     validations:
       required: true
