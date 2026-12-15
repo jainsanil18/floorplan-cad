@@ -328,7 +328,7 @@ def add_material(name: str, pattern: Pattern | None = None,
                  roughness: float = 0.8, metalness: float = 0.0, opacity: float = 1.0,
                  kind: Literal["any", "walls", "floors", "doors", "glass", "stairs", "rails"] = "any",
                  use_for: Literal["walls", "floors", "doors", "glass", "stairs", "rails", "slabs"] | None = None,
-                 room_type: str | None = None) -> str:
+                 room_type: str | None = None) -> list:
     """Add a material to the user's library. One of: pattern + colors ('#rrggbb': main colour, then
     grout/grain/vein colour; speckle takes a third); drawing (a texture you design: {"background": "#rrggbb",
     "shapes": [{"type": "rect"|"circle"|"ellipse"|"polygon"|"line", ...}], "noise": 0..0.5}, on a 0..1 square,
@@ -359,7 +359,7 @@ def update_material(material: str, name: str | None = None, pattern: Pattern | N
                     colors: list[str] | None = None, drawing: dict | None = None, image_path: str | None = None,
                     size_mm: float | None = None, roughness: float | None = None, metalness: float | None = None,
                     opacity: float | None = None,
-                    kind: Literal["any", "walls", "floors", "doors", "glass", "stairs", "rails"] | None = None) -> str:
+                    kind: Literal["any", "walls", "floors", "doors", "glass", "stairs", "rails"] | None = None) -> list:
     """Change a material in the library (an id from list_materials); give only what changes. colors alone
     recolours a pattern material; a new pattern, drawing or image_path replaces how its texture is made (a
     drawing in the same form as add_material's). Everything that uses it changes too. A built-in material can be

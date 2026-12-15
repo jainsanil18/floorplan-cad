@@ -285,6 +285,25 @@ def test_claude_tools_for_rules_and_materials(studio):
     assert server.S.rules["room_types"]["bedroom"]["min_area_m2"] == defaults()["room_types"]["bedroom"]["min_area_m2"]
 
 
+
+def test_picture_tools_work_over_mcp(studio):
+    """Tools that answer with a picture and JSON, called the way Claude calls them: through MCP, which checks each
+    answer against the tool's declared return type (calling the Python function directly skips that check)."""
+    from floorplan import server
+
+    def call(name, args):
+        out = asyncio.run(server.mcp.call_tool(name, args))
+        assert not out.is_error, f"{name}: {out.content}"
+        assert [c.type for c in out.content] == ["image", "text"], name
+        return json.loads(out.content[1].text)
+
+    server.new_plan("MCP pictures")
+    assert call("add_material", {"name": "Slate", "pattern": "tiles", "colors": ["#5f6b73", "#2f363b"]})["added"] == "slate"
+    assert call("update_material", {"material": "slate", "size_mm": 600})["id"] == "slate"
+    kind = call("add_furniture_kind", {"name": "Bar counter", "width": 1500, "depth": 500, "height": 1050,
+                                       "scope": "rules_file"})
+    assert kind["kind"] == "bar_counter"
+
 # ---- importing drawings whose walls are lines -------------------------------------------------------
 
 def test_wall_line_drawing_imports_rooms_doors_windows(tmp_path):
