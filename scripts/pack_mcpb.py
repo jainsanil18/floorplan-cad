@@ -25,7 +25,15 @@ def tools() -> list[dict]:
     from floorplan.server import mcp
 
     listed = asyncio.run(mcp.list_tools())
-    return [{"name": t.name, "description": (t.description or "").strip().split("\n")[0]} for t in listed]
+    return [{"name": t.name, "description": _first_sentence(t.description or "")} for t in listed]
+
+
+def _first_sentence(text: str) -> str:
+    """The description's first sentence, on one line: Claude Desktop lists it beside the tool's name.
+    (Claude itself gets the whole description from the running server.)"""
+    flat = " ".join(text.split())
+    end = flat.find(". ")
+    return flat if end < 0 else flat[: end + 1]
 
 
 def prompts() -> list[dict]:
