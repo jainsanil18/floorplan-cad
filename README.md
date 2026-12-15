@@ -215,7 +215,7 @@ from jsDelivr instead.
 The app shows every file you and Claude made, and everything the engine follows. The program serves it
 from your own computer; nothing goes online. To open it:
 
-* open **Floorplan CAD**, the app (from the `.dmg` on a Mac, from `FloorplanCAD-0.3.3-Setup.exe` on Windows):
+* open **Floorplan CAD**, the app (from the `.dmg` on a Mac, from `FloorplanCAD-0.3.4-Setup.exe` on Windows):
   it opens in its own window,
 * double-click the command-line program (`FloorplanCAD.exe` or `FloorplanCAD`): it opens in your browser,
 * `FloorplanCAD studio [plan.json]` (in your browser), or
@@ -339,7 +339,7 @@ against the code that applies to your site.
 
 ## The Windows app: Floorplan CAD
 
-`FloorplanCAD-0.3.3-Setup.exe` is the only thing to install on Windows. It works just like the Mac app.
+`FloorplanCAD-0.3.4-Setup.exe` is the only thing to install on Windows. It works just like the Mac app.
 [docs/Floorplan-CAD-Windows-guide.pdf](docs/Floorplan-CAD-Windows-guide.pdf) walks a Windows user through installing it,
 connecting Claude and working with both. Rebuild it with `uv run --with reportlab python scripts/make_windows_guide.py`.
 
@@ -350,7 +350,7 @@ connecting Claude and working with both. Rebuild it with `uv run --with reportla
   * On a PC without it, the app opens in your browser instead and says why.
 * **Install in Claude Desktop** in the top bar installs the Claude extension carried inside the app.
   Claude Desktop shows its install box with the plans folder filled in; click Install.
-* **Updating:** run the new Setup over the old one. Then click **Update it to 0.3.3** if the window shows it.
+* **Updating:** run the new Setup over the old one. Then click **Update it to 0.3.4** if the window shows it.
 * **Uninstalling:** Settings → Apps → Floorplan CAD. Your plans folder is left alone.
 * **First time only:** the installer isn't signed with a code-signing certificate, so SmartScreen may say
   "Windows protected your PC". Click **More info** → **Run anyway**.
@@ -362,7 +362,7 @@ It ships as one self-contained program. It needs no Python, and Claude Desktop s
 
 | Do this | What happens |
 |---|---|
-| Double-click **`FloorplanCAD-0.3.3-win32.mcpb`** | Claude Desktop installs it as an extension and asks where to save plans |
+| Double-click **`FloorplanCAD-0.3.4-win32.mcpb`** | Claude Desktop installs it as an extension and asks where to save plans |
 | *or* double-click **`FloorplanCAD.exe`** | Opens the app in your browser; **Add to Claude Desktop** there (or **1** in the window) adds it to Claude Desktop's config, saving plans in `Documents\Floorplans`; restart Claude Desktop |
 | `FloorplanCAD.exe mcp` | The MCP server itself, which is what Claude runs |
 | `FloorplanCAD.exe import plan.dxf --view` | Import a drawing and open it in 3D, no Claude needed |

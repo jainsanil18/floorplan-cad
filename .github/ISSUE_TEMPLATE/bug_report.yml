@@ -45,7 +45,7 @@ body:
     attributes:
       label: Floorplan CAD version
       description: Shown in Windows Settings → Apps, or in the installer's file name.
-      placeholder: "0.3.3"
+      placeholder: "0.3.4"
     validations:
       required: true
   - type: input
