@@ -358,7 +358,13 @@ PyInstaller builds a program only for the system it runs on, so build the `.exe`
 Either way also produces the `.mcpb` extension.
 
 * **On a Windows PC:** run `powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1`.
-  It installs uv if needed, builds `dist\FloorplanCAD.exe`, smoke-tests it, and packs the extension.
+  * It installs uv if needed and builds everything in one PyInstaller run: `dist-win\FloorplanCAD.exe`, the
+    extension, the app in `dist-win-app\FloorplanCAD`, and `dist-win-app\FloorplanCAD-<version>-Setup.exe` (with
+    [NSIS](https://nsis.sourceforge.io) installed: `winget install NSIS.NSIS`).
+  * The tests run in parallel while PyInstaller builds. `-NoTest` skips them.
+  * PyInstaller's work folder (`build\win`) is kept, so a rebuild reuses what has not changed. `-Clean` starts
+    from scratch: use it for a release.
+  * `-Fast` compresses the installer quickly: a bigger file, minutes sooner. For test builds, not releases.
 * **On a Mac or Linux machine with Docker:** run `scripts/build_windows_docker.sh`.
   * It runs Windows Python and PyInstaller under Wine, inside an x86-64 Debian container, and
     writes `dist-win/FloorplanCAD.exe`.
@@ -378,8 +384,7 @@ Either way also produces the `.mcpb` extension.
 The Windows app and its installer come next, because the app carries `dist-win/FloorplanCAD-<version>-win32.mcpb`.
 `scripts/build_windows_app_docker.sh` makes `dist-win-app/FloorplanCAD/Floorplan CAD.exe` and
 `dist-win-app/FloorplanCAD-<version>-Setup.exe`. The installer is built with NSIS (`packaging/windows-installer.nsi`).
-On a Windows PC, run `set FLOORPLAN_WIN_APP=1` and then the same PyInstaller command into `dist-win-app`, then
-`makensis` on that script.
+On a Windows PC, `scripts\build_windows.ps1` makes both.
 
 On macOS, `uv run --group build pyinstaller packaging/floorplan-cad.spec` makes `dist/FloorplanCAD`
 (about 100 MB). `uv run python scripts/pack_mcpb.py dist/FloorplanCAD` wraps it as an extension.
@@ -403,8 +408,11 @@ Needs [uv](https://docs.astral.sh/uv/). It works the same on Windows, macOS and 
 
 ```
 uv sync
-uv run pytest
+uv run pytest -n auto
 ```
+
+`-n auto` runs the tests in parallel, one worker per core (about a minute instead of four); plain
+`uv run pytest` runs them one at a time.
 
 ### Claude Code
 This folder already has `.mcp.json`. Open Claude Code here and the `floorplan` tools appear.

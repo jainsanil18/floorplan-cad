@@ -15,8 +15,23 @@ MAC_APP = sys.platform == "darwin" and os.environ.get("FLOORPLAN_MAC_APP") == "1
 WIN_APP = sys.platform == "win32" and os.environ.get("FLOORPLAN_WIN_APP") == "1"
 APP = MAC_APP or WIN_APP
 datas, binaries, hidden = [], [], []
+# Left out of the packages collected whole:
+# * ezdxf's Qt programs (its DXF browsers and viewers): Qt is excluded below, so they could never run, and importing
+#   each one to look for submodules (and failing) cost half a minute of every build;
+# * the libraries' own test suites (shapely ships all of its tests): they import pytest, which pulled pytest's
+#   internals and pygments into the program.
+_QT_ONLY = ("ezdxf.addons.browser", "ezdxf.addons.acisbrowser", "ezdxf.addons.xqt", "ezdxf.addons.drawing.pyqt",
+            "ezdxf.addons.drawing.qtviewer", "ezdxf.addons.hpgl2.viewer")
+
+
+def _wanted(name):
+    parts = name.split(".")
+    return not name.startswith(_QT_ONLY) and not any(
+        p in ("tests", "test", "testing", "conftest") or p.startswith("test_") for p in parts)
+
+
 for pkg in ("ifcopenshell", "ezdxf", "trimesh", "shapely", "mapbox_earcut"):
-    d, b, h = collect_all(pkg)
+    d, b, h = collect_all(pkg, filter_submodules=_wanted)
     datas += d
     binaries += b
     hidden += h
@@ -51,7 +66,7 @@ a = Analysis(
     datas=datas,
     binaries=binaries,
     hiddenimports=hidden,
-    excludes=["mcp.cli", "typer", "tkinter", *([] if APP else ["webview"]), "PyQt5", "PyQt6", "PySide2", "PySide6", "IPython", "pytest", "notebook", "scipy",
+    excludes=["mcp.cli", "typer", "tkinter", *([] if APP else ["webview"]), "PyQt5", "PyQt6", "PySide2", "PySide6", "IPython", "pytest", "_pytest", "py", "pygments", "notebook", "scipy",
               "matplotlib.backends.backend_qt", "matplotlib.backends.backend_tk"],
     noarchive=False,
 )

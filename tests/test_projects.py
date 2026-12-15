@@ -131,7 +131,9 @@ def test_feet_and_inches(plans):
     text = " ".join(e.dxf.text if e.dxftype() == "TEXT" else e.text for e in doc.modelspace().query("TEXT MTEXT"))
     assert "sq ft" in text and "FT-IN" in text and "m²" not in text.replace("(", " ").split("sq ft")[0]
     # the drawing is the same size, in inches instead of millimetres
-    ext = lambda d: ezdxf.bbox.extents(d.modelspace(), fast=True).size.x  # noqa: E731
+    from ezdxf import bbox  # a submodule: `import ezdxf` alone loads it only if another test already did
+
+    ext = lambda d: bbox.extents(d.modelspace(), fast=True).size.x  # noqa: E731
     assert ext(doc) == pytest.approx(ext(m) / 25.4, rel=0.02)
     with pytest.raises(ValueError):
         set_rule("units", "ft")  # units are a setting, not a rule
@@ -178,7 +180,8 @@ def test_studio_projects_api(plans):
         assert all(f["path"].startswith("gupta-flat/") for g in files["groups"] for f in g["files"])
         assert json.loads(_call(url + "api/files?scope=other")[1])["groups"] == []
     finally:
-        _running.pop("httpd").shutdown()
+        (h := _running.pop("httpd")).shutdown()
+        h.server_close()
         _running.clear()
     # the app opens the last project again next time
     assert paths.settings()["last_project"] == "gupta-flat"

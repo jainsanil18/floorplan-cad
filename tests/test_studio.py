@@ -181,7 +181,8 @@ def test_studio_web_api(studio):
             _call(url + "api/state", host="attacker.example")
         assert e.value.code == 403
     finally:
-        _running.pop("httpd").shutdown()
+        (h := _running.pop("httpd")).shutdown()
+        h.server_close()
         _running.clear()
 
 

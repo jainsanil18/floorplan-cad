@@ -22,7 +22,10 @@ floorplan-mcp = "floorplan.server:main"
 floorplan-cad = "floorplan.app:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "pytest-xdist>=3.9.0",
+]
 build = [
     "pyinstaller>=6.10",
     "pywebview>=5.3 ; sys_platform == 'darwin' or sys_platform == 'win32'",

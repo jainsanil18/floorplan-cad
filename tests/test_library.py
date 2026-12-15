@@ -108,7 +108,8 @@ def test_app_file_routes_and_rules_file(plans, studio):
         assert "title_height_mm: 7.5" in (studio / "rules.yaml.bak").read_text()  # the old rules are kept
         assert load_rules()["text"]["title_height_mm"] == defaults()["text"]["title_height_mm"]  # and replaced, not merged
     finally:
-        _running.pop("httpd").shutdown()
+        (h := _running.pop("httpd")).shutdown()
+        h.server_close()
         _running.clear()
     assert defaults()["walls"]["exterior_mm"] != 300
 
@@ -125,7 +126,8 @@ def test_claude_connect_writes_its_config(plans, studio, tmp_path, monkeypatch):
         assert "Added Floorplan CAD" in d["message"] and d["state"]["claude"]["config"]
         assert json.loads(cfg.read_text())["mcpServers"]["floorplan-cad"]["env"]["FLOORPLAN_WORKDIR"] == str(plans)
     finally:
-        _running.pop("httpd").shutdown()
+        (h := _running.pop("httpd")).shutdown()
+        h.server_close()
         _running.clear()
 
 
@@ -155,7 +157,8 @@ def test_the_app_downloads_the_3d_model_as_a_cad_file(plans):
             assert e.value.code == 400
         assert not list(plans.rglob("*-3d.dxf"))  # downloaded, not saved into the plans folder
     finally:
-        _running.pop("httpd").shutdown()
+        (h := _running.pop("httpd")).shutdown()
+        h.server_close()
         _running.clear()
 
 
@@ -178,7 +181,8 @@ def test_claude_tools_go_through_the_files(plans):
     from floorplan.studio import _running
 
     if _running.get("httpd"):
-        _running.pop("httpd").shutdown()
+        (h := _running.pop("httpd")).shutdown()
+        h.server_close()
         _running.clear()
 
 
@@ -433,7 +437,8 @@ def test_studio_shows_the_extension_file(plans, studio, tmp_path, monkeypatch):
         _call(url + "api/claude/reveal", {"path": "C:/elsewhere/evil.mcpb"})  # the page can't pick what is shown
         assert revealed == [claude_ext.prepared_path()]
     finally:
-        S._running.pop("httpd").shutdown()
+        (h := S._running.pop("httpd")).shutdown()
+        h.server_close()
         S._running.clear()
 
 
@@ -480,9 +485,15 @@ def test_app_falls_back_to_browser(monkeypatch):
             raise ImportError("no WebView2")
         return real_import(name, *a, **k)
 
-    opened = []
+    opened, boxes = [], []
+    if sys.platform == "win32":  # never the real box: it waits for someone to click OK, and the test with it
+        import ctypes
+
+        monkeypatch.setattr(ctypes.windll.user32, "MessageBoxW", lambda hwnd, msg, title, flags: boxes.append(msg) or 1)
     monkeypatch.setattr(builtins, "__import__", no_webview)
     monkeypatch.setattr(desktop.webbrowser, "open", opened.append)
     monkeypatch.setattr(threading.Event, "wait", lambda self, *a: True)
     assert desktop.run() == 0
     assert opened and opened[0].startswith("http://127.0.0.1:") and opened[0].endswith("?app=1")
+    if sys.platform == "win32":
+        assert len(boxes) == 1 and opened[0] in boxes[0] and "Click OK to quit" in boxes[0]

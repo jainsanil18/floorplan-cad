@@ -20,8 +20,10 @@ You need [uv](https://docs.astral.sh/uv/) and Python 3.11 or later.
 git clone https://github.com/jainsanil18/floorplan-cad.git
 cd floorplan-cad
 uv sync
-uv run pytest
+uv run pytest -n auto
 ```
+
+`-n auto` runs the tests in parallel; drop it to run them one at a time.
 
 Try your change without Claude, from the command line:
 
@@ -51,7 +53,7 @@ Or with Claude: `uv run floorplan-cad install-claude` adds your copy to Claude D
 
 1. Fork the repo and make a branch: `fix/door-swing`, `feat/parking-rule`.
 2. Keep it to one change, with a test for it.
-3. Run `uv run pytest`.
+3. Run `uv run pytest -n auto`.
 4. Open the pull request and fill in the form.
 
 For anything big, such as a new export format or a new kind of room, open an issue first so we can agree on the approach.
