@@ -7,15 +7,14 @@ import shutil
 import urllib.error
 from pathlib import Path
 
-import ezdxf
 import pytest
 
 from floorplan import paths
 from floorplan import projects as PJ
 from floorplan.export import build_dxf_for_export, ftin
 from floorplan.model import Plan
-from floorplan.rules import (delete_rules_file, load_rules, new_rules_file, rename_rules_file, rules_names, set_rule,
-                             user_overrides)
+from floorplan.rules import (clear_project_rules, delete_rules_file, load_rules, new_rules_file, rename_rules_file,
+                             reset_rule, rules_names, rules_overrides, save_project_rules_as, set_rule, user_overrides)
 from floorplan.session import PlanSession
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +76,7 @@ def test_each_project_keeps_its_own_materials_and_rules_file(plans):
     # B uses its own rules file, copied from Default; A's walls don't change
     new_rules_file("Client X")
     PJ.set_rules(b["id"], "Client X")
-    set_rule("walls.exterior_mm", 300)
+    set_rule("walls.exterior_mm", 300, scope="rules_file")
     assert load_rules()["walls"]["exterior_mm"] == 300
     paths.set_project(PJ.folder(a["id"]))
     assert load_rules()["walls"]["exterior_mm"] == 230
@@ -93,6 +92,120 @@ def test_each_project_keeps_its_own_materials_and_rules_file(plans):
     assert PJ.info(b["id"])["rules"] == "Default" and rules_names() == ["Default"]
     with pytest.raises(ValueError):
         rename_rules_file("Default", "Other")
+
+
+def _own(pid: str) -> dict:
+    return json.loads((PJ.folder(pid) / "project.json").read_text(encoding="utf-8")).get("rule_changes") or {}
+
+
+def test_a_project_changes_its_own_rules(plans):
+    """In a project, set_rule changes that project only, so nobody has to make a rules file in the library first."""
+    a, b = PJ.create("A"), PJ.create("B")
+    default_door = load_rules()["model3d"]["door_height_mm"]
+    paths.set_project(PJ.folder(a["id"]))
+    out = set_rule("model3d.door_height_mm", 2700)
+    assert out["scope"] == "project" and out["old"] == default_door and out["file"].endswith("project.json")
+    set_rule("room_types.pooja", {"fill": [250, 220, 150]})  # a new room type, for this project only
+    assert _own("a") == {"model3d": {"door_height_mm": 2700}, "room_types": {"pooja": {"fill": [250, 220, 150]}}}
+    assert load_rules()["model3d"]["door_height_mm"] == 2700 and "pooja" in load_rules()["room_types"]
+    assert rules_overrides("Default") == {}  # the shared rules file is untouched
+    paths.set_project(PJ.folder(b["id"]))
+    assert load_rules()["model3d"]["door_height_mm"] == default_door and "pooja" not in load_rules()["room_types"]
+
+    # the shared rules file, when asked: B follows it, A keeps its own value and is told so
+    paths.set_project(PJ.folder(a["id"]))
+    out = set_rule("model3d.door_height_mm", 2400, scope="rules_file")
+    assert out["scope"] == "rules_file" and "keeps its own value" in out["note"]
+    assert load_rules()["model3d"]["door_height_mm"] == 2700
+    paths.set_project(PJ.folder(b["id"]))
+    assert load_rules()["model3d"]["door_height_mm"] == 2400
+    reset_rule("model3d.door_height_mm", scope="rules_file")
+
+    # undoing a project's change goes back to its rules file
+    paths.set_project(PJ.folder(a["id"]))
+    assert reset_rule("model3d.door_height_mm")["reset"] is True
+    assert load_rules()["model3d"]["door_height_mm"] == default_door and _own("a") == {"room_types": {"pooja": {"fill": [250, 220, 150]}}}
+    # materials are still the library's, finishes still the project's
+    assert set_rule("materials.slate", {"name": "Slate", "kind": "floors", "color": [80, 80, 90], "size_mm": 600})["scope"] == "library"
+    set_rule("finishes.walls", "slate")
+    info = json.loads((plans / "a" / "project.json").read_text(encoding="utf-8"))
+    assert info["finishes"]["walls"] == "slate" and "materials" not in info["rule_changes"]
+    assert clear_project_rules() == ["room_types.pooja.fill"]
+    assert "rule_changes" not in json.loads((plans / "a" / "project.json").read_text(encoding="utf-8"))
+    assert load_rules()["finishes"]["walls"] == "slate"  # its material choices stay
+
+    # no project open: the rules file, and no project to change
+    paths.set_project(None)
+    assert set_rule("walls.interior_mm", 120)["scope"] == "rules_file"
+    with pytest.raises(ValueError, match="no project"):
+        set_rule("walls.interior_mm", 110, scope="project")
+    with pytest.raises(ValueError, match="no project"):
+        clear_project_rules()
+
+
+def test_a_projects_rules_become_a_rules_file(plans):
+    a = PJ.create("Gupta flat")
+    paths.set_project(PJ.folder(a["id"]))
+    set_rule("walls.interior_mm", 120, scope="rules_file")  # Default changes one thing
+    set_rule("model3d.door_height_mm", 2700)
+    set_rule("windows.height_mm", 1800)
+    before = load_rules()
+    out = save_project_rules_as("Gupta")
+    assert out["rules_file"] == "Gupta" and out["copied_from"] == "Default"
+    assert sorted(out["moved"]) == ["model3d.door_height_mm", "windows.height_mm"]
+    assert PJ.info(a["id"])["rules"] == "Gupta" and _own(a["id"]) == {}
+    assert rules_overrides("Gupta") == {"walls": {"interior_mm": 120}, "model3d": {"door_height_mm": 2700},
+                                        "windows": {"height_mm": 1800}}
+    after = load_rules()
+    assert {k: after[k] for k in ("walls", "model3d", "windows")} == {k: before[k] for k in ("walls", "model3d", "windows")}
+    with pytest.raises(ValueError, match="already"):
+        save_project_rules_as("gupta")
+
+
+def test_claude_changes_the_project_rules(plans):
+    """The tools Claude uses in a project's chat: set_rule changes the project, get_rules says so."""
+    from floorplan import assistant, server
+
+    a = PJ.create("Town house")
+    paths.set_project(PJ.folder(a["id"]))
+    out = json.loads(server.set_rule("model3d.door_height_mm", 2700))
+    assert out["scope"] == "project" and server.S.rules["model3d"]["door_height_mm"] == 2700
+    head = server.get_rules().splitlines()[0]
+    assert "'Town house'" in head and "'Default'" in head and "model3d.door_height_mm" in head
+    out = json.loads(server.save_rules_file("Town house rules"))
+    assert out["rules_file"] == "Town house rules" and PJ.info(a["id"])["rules"] == "Town house rules"
+    assert "no changes of its own" in server.get_rules().splitlines()[0]
+    json.loads(server.reset_rule("model3d.door_height_mm", scope="rules_file"))
+    assert server.S.rules["model3d"]["door_height_mm"] != 2700
+    text = assistant.instructions(PJ.folder(a["id"]), PJ.info(a["id"]), rules_name="Town house rules")
+    assert "change this project only" in text and "add_material makes a new texture" in text
+    paths.set_project(None)
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    with pytest.raises(ToolError, match="no project"):
+        server.save_rules_file("Nothing")
+
+
+def test_material_changes_reach_projects_through_the_app(plans):
+    from floorplan.studio import _running, start
+    from test_studio import _call
+
+    a = PJ.create("Villa")
+    url = start(None, open_browser=False)
+    try:
+        _call(url + "api/project/open", {"id": a["id"]})
+        d = json.loads(_call(url + "api/material", {"name": "Red oxide", "pattern": "noise", "colors": ["#8b2f23", "#6e231b"],
+                                                    "use_for": "floors"})[1])
+        mid = d["created"]
+        d = json.loads(_call(url + "api/material/update", {"id": mid, "changes": {"colors": ["#7a2a20", "#5a1d16"], "roughness": 0.3}})[1])
+        assert d["updated"]["changed"] == ["colors", "roughness"] and d["state"]["materials"][mid]["roughness"] == 0.3
+        d = json.loads(_call(url + "api/material/delete", {"id": mid})[1])
+        assert d["deleted"]["was_used_by"] == ["project Villa"] and mid not in d["state"]["materials"]
+        assert PJ.info(a["id"])["finishes"].get("floors", {}).get("default") != mid
+    finally:
+        (h := _running.pop("httpd")).shutdown()
+        h.server_close()
+        _running.clear()
 
 
 def test_old_materials_move_out_of_the_rules_file(plans):
@@ -171,6 +284,19 @@ def test_studio_projects_api(plans):
         assert d["state"]["project"]["rules"] == "Client X"
         d = json.loads(_call(url + "api/rule", {"key": "walls.exterior_mm", "value": 300, "rules_file": "Client X"})[1])
         assert d["state"]["project_rules"]["walls"]["exterior_mm"] == 300
+        # the project's Rules tab changes the project only
+        d = json.loads(_call(url + "api/rule", {"key": "model3d.door_height_mm", "value": 2700, "scope": "project"})[1])
+        st = d["state"]
+        assert st["project_changed"] == ["model3d.door_height_mm"] and st["project_rules"]["model3d"]["door_height_mm"] == 2700
+        assert st["project_base"]["model3d"]["door_height_mm"] != 2700 and st["project_base"]["walls"]["exterior_mm"] == 300
+        assert "door_height_mm" not in json.dumps(st["rules_files"])  # no rules file changed
+        d = json.loads(_call(url + "api/project/rules/save", {"name": "Gupta"})[1])
+        assert d["saved"]["rules_file"] == "Gupta" and d["state"]["project"]["rules"] == "Gupta"
+        assert d["state"]["project_changed"] == [] and d["state"]["project_rules"]["model3d"]["door_height_mm"] == 2700
+        _call(url + "api/rule", {"key": "walls.interior_mm", "value": 120})
+        d = json.loads(_call(url + "api/project/rules/clear", {})[1])
+        assert d["cleared"] == ["walls.interior_mm"] and d["state"]["project_changed"] == []
+        _call(url + "api/project/rules", {"id": "gupta-flat", "rules": "Client X"})
         d = json.loads(_call(url + "api/settings", {"units": "ft", "sidebar": "closed"})[1])
         assert d["state"]["units"] == "ft" and d["state"]["sidebar"] == "closed"
         with pytest.raises(urllib.error.HTTPError) as e:

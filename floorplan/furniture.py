@@ -6,6 +6,10 @@ south-west corner (the inside faces of the walls), so it moves with the room. `f
 faces: a bed's foot, a sofa's seat, a WC's bowl. The back is the opposite side, usually against a wall.
 Pieces read from a drawing keep the drawing's own linework (`outline`) and footprint (`shape`), so the plan
 looks like the original; pieces Claude adds get a standard symbol for their kind.
+
+Besides the built-in kinds, the rules' `furniture_kinds` section holds the user's own (a pooja unit, a bar
+counter, a swing): a size, a label, a material slot, the 3D shape as `parts` (boxes and cylinders, in fractions of
+the piece so it scales when resized) and optional plan `lines`. Being rules, a project can have its own.
 """
 
 from __future__ import annotations
@@ -43,17 +47,96 @@ KINDS: dict[str, dict] = {
 }
 FACINGS = ("N", "S", "E", "W")
 TABLES = {"table", "dining_table", "coffee_table", "desk"}
+SLOTS = ("furniture", "upholstery", "fixtures", "plants")
+PART_SHAPES = ("box", "cylinder")
 
 
-def kind_info(kind: str) -> dict:
-    if kind not in KINDS:
-        raise ValueError(f"kind must be one of {sorted(KINDS)}")
-    return KINDS[kind]
+def all_kinds(rules: dict | None = None) -> dict[str, dict]:
+    """The built-in kinds and the user's own (from the rules' furniture_kinds)."""
+    own = (rules or {}).get("furniture_kinds") or {}
+    out = dict(KINDS)
+    for k, v in own.items():
+        if isinstance(v, dict) and k not in KINDS:
+            out[k] = {"label": k.replace("_", " ").capitalize(), "slot": "furniture", "words": r"$^", **v, "custom": True}
+    return out
 
 
-def footprint_size(kind: str, facing: str, width: float | None = None, depth: float | None = None) -> tuple[float, float]:
+def kind_info(kind: str, rules: dict | None = None) -> dict:
+    kinds = all_kinds(rules)
+    if kind not in kinds:
+        own = sorted(set(kinds) - set(KINDS))
+        raise ValueError(f"kind must be one of {sorted(KINDS)}" + (f", or your own: {own}" if own else "")
+                         + "; add_furniture_kind makes a new one")
+    return kinds[kind]
+
+
+def _frac(v, what: str, lo: float = 0.0, hi: float = 1.0) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} is a number") from None
+    if not lo <= x <= hi:
+        raise ValueError(f"{what} is a fraction of the piece, {lo} to {hi}")
+    return x
+
+
+def check_kind(entry: dict) -> dict:
+    """Validate the user's own furniture kind; returns it cleaned. Sizes in mm; parts and lines in fractions of the
+    piece: u along its front (0 = left as you face it from the front... its width), v from its back (0) to its
+    front (1), z from the floor (0) to its top (1)."""
+    if not isinstance(entry, dict):
+        raise ValueError("a furniture kind is {label, width, depth, height, slot, parts, lines}")
+    label = " ".join(str(entry.get("label") or "").split())
+    if not label or len(label) > 60:
+        raise ValueError("give the piece a label (up to 60 characters)")
+    out: dict = {"label": label}
+    for k, lo, hi in (("w", 50, 12000), ("d", 50, 12000), ("h", 10, 6000)):
+        try:
+            v = float(entry[k])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"{k} (mm) is needed: w along its front, d front to back, h its height") from None
+        if not lo <= v <= hi:
+            raise ValueError(f"{k} must be between {lo} and {hi} mm")
+        out[k] = v
+    slot = entry.get("slot") or "furniture"
+    if slot not in SLOTS:
+        raise ValueError(f"slot (which material it takes) is one of {', '.join(SLOTS)}")
+    out["slot"] = slot
+    parts = entry.get("parts") or []
+    if not isinstance(parts, list) or len(parts) > 60:
+        raise ValueError("parts is a list of up to 60 boxes and cylinders")
+    out["parts"] = []
+    for i, pt in enumerate(parts):
+        what = f"part {i + 1}"
+        if not isinstance(pt, dict) or pt.get("shape", "box") not in PART_SHAPES:
+            raise ValueError(f"{what}: shape is box or cylinder")
+        c = {"shape": pt.get("shape", "box")}
+        for k in ("u", "v", "z"):
+            c[k] = _frac(pt.get(k, 0), f"{what} {k}")
+        for k, base in (("w", "u"), ("d", "v"), ("h", "z")):
+            c[k] = _frac(pt.get(k, 1 - c[base]), f"{what} {k}")
+            if c[k] <= 0 or c[base] + c[k] > 1.0001:
+                raise ValueError(f"{what}: {base} + {k} must stay inside the piece (0 to 1), and {k} above 0")
+        if pt.get("slot"):
+            if pt["slot"] not in SLOTS:
+                raise ValueError(f"{what}: slot is one of {', '.join(SLOTS)}")
+            c["slot"] = pt["slot"]
+        out["parts"].append(c)
+    lines = entry.get("lines") or []
+    if not isinstance(lines, list) or len(lines) > 100:
+        raise ValueError("lines is a list of up to 100 polylines [[u, v], ...]")
+    out["lines"] = []
+    for i, ln in enumerate(lines):
+        if not isinstance(ln, list) or len(ln) < 2:
+            raise ValueError(f"line {i + 1}: at least two points [[u, v], ...]")
+        out["lines"].append([[_frac(q[0], f"line {i + 1} u"), _frac(q[1], f"line {i + 1} v")] for q in ln])
+    return out
+
+
+def footprint_size(kind: str, facing: str, width: float | None = None, depth: float | None = None,
+                   rules: dict | None = None) -> tuple[float, float]:
     """Footprint along x and y for a piece of this kind facing that way."""
-    k = kind_info(kind)
+    k = kind_info(kind, rules)
     w, d = float(width or k["w"]), float(depth or k["d"])
     return (w, d) if facing in ("N", "S") else (d, w)
 
@@ -87,10 +170,18 @@ class Frame:
         return pts + [pts[0]]
 
 
-def symbol(kind: str, fr: Frame) -> list[list[tuple[float, float]]]:
-    """Plan symbol lines for a piece (closed polylines repeat their first point)."""
+def symbol(kind: str, fr: Frame, info: dict | None = None) -> list[list[tuple[float, float]]]:
+    """Plan symbol lines for a piece (closed polylines repeat their first point). info: a user's own kind."""
     w, d = fr.w, fr.d
     out = [fr.rect(0, 0, w, d)]
+    if info and info.get("custom"):
+        for pt in info.get("parts") or []:  # the outline of each part seen from above, unless it is the whole piece
+            u0, v0, u1, v1 = pt["u"] * w, pt["v"] * d, (pt["u"] + pt["w"]) * w, (pt["v"] + pt["d"]) * d
+            if (u1 - u0) < w * 0.99 or (v1 - v0) < d * 0.99:
+                out.append(fr.ellipse((u0 + u1) / 2, (v0 + v1) / 2, (u1 - u0) / 2, (v1 - v0) / 2)
+                           if pt["shape"] == "cylinder" else fr.rect(u0, v0, u1, v1))
+        out += [[fr.p(u * w, v * d) for u, v in ln] for ln in info.get("lines") or []]
+        return out
     if kind in ("bed", "single_bed"):
         n = 2 if w >= 1300 else 1
         pw = (w - 100 * (n + 1)) / n
@@ -127,11 +218,24 @@ def symbol(kind: str, fr: Frame) -> list[list[tuple[float, float]]]:
 SOFT = {"sofa", "armchair"}
 
 
-def solids(kind: str, fr: Frame, height: float | None = None, shape: Polygon | None = None) -> list[tuple[Polygon, float, float, str]]:
-    """3D parts as (footprint, z0, z1, slot) above the floor; slot is furniture, upholstery or fixtures."""
-    h = float(height or kind_info(kind)["h"])
+def solids(kind: str, fr: Frame, height: float | None = None, shape: Polygon | None = None,
+           info: dict | None = None) -> list[tuple[Polygon, float, float, str]]:
+    """3D parts as (footprint, z0, z1, slot) above the floor; slot is furniture, upholstery or fixtures.
+    info: a user's own kind (its parts)."""
+    info = info or kind_info(kind)
+    h = float(height or info["h"])
     w, d = fr.w, fr.d
-    hard = kind_info(kind)["slot"]
+    hard = info["slot"]
+    if info.get("custom"):
+        if shape is not None:
+            return [(shape, 0, h, hard)]
+        out = []
+        for pt in info.get("parts") or [{"shape": "box", "u": 0, "v": 0, "z": 0, "w": 1, "d": 1, "h": 1}]:
+            u0, v0, u1, v1 = pt["u"] * w, pt["v"] * d, (pt["u"] + pt["w"]) * w, (pt["v"] + pt["d"]) * d
+            foot = (Polygon(fr.ellipse((u0 + u1) / 2, (v0 + v1) / 2, (u1 - u0) / 2, (v1 - v0) / 2)[:-1])
+                    if pt["shape"] == "cylinder" else fr.poly(u0, v0, u1, v1))
+            out.append((foot, pt["z"] * h, (pt["z"] + pt["h"]) * h, pt.get("slot") or hard))
+        return out
     soft = "upholstery" if kind in SOFT else hard
     if shape is not None and kind not in TABLES | {"chair"}:
         return [(shape, 0, h, soft)]  # the drawing's own footprint: an L-shaped sofa stays L-shaped
@@ -375,7 +479,9 @@ def plan_lines(plan, rules, f) -> list[list[tuple[float, float]]]:
     if f.outline:
         cx, cy = (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2
         return [[(cx + p[0], cy + p[1]) for p in ln] for ln in f.outline]
-    return symbol(f.kind if f.kind in KINDS else "furniture", fr)
+    kinds = all_kinds(rules)
+    kind = f.kind if f.kind in kinds else "furniture"  # a kind the rules no longer have: a plain piece
+    return symbol(kind, fr, kinds[kind])
 
 
 def plan_solids(plan, rules, f) -> list[tuple[Polygon, float, float, str]]:
@@ -386,7 +492,9 @@ def plan_solids(plan, rules, f) -> list[tuple[Polygon, float, float, str]]:
         shape = Polygon([(cx + p[0], cy + p[1]) for p in f.shape]).buffer(0)
         if shape.is_empty or shape.area > 0.9 * f.w * f.d:
             shape = None  # (nearly) its own box: the kind's usual shape looks better than a plain block
-    return solids(f.kind if f.kind in KINDS else "furniture", fr, f.height, shape)
+    kinds = all_kinds(rules)
+    kind = f.kind if f.kind in kinds else "furniture"
+    return solids(kind, fr, f.height, shape, kinds[kind])
 
 
 def footprint_poly(plan, rules, f) -> Polygon:

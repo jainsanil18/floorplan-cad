@@ -8,12 +8,12 @@ from pathlib import Path
 
 import ezdxf
 from ezdxf import units
-from shapely.geometry import box
 from shapely.ops import unary_union
 
-from .geometry2d import door_swing, polys, wall_geometry
+from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
 from .model import (
     Plan, Window, clear_area_m2, clear_rect, clear_size, footprint, room_type_rules, storey_count, storey_name, storey_plan,
+    window_span,
 )
 from .furniture import plan_lines
 from .stairs import openings_above, stair_geoms
@@ -179,7 +179,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         if r.w <= 0 or r.h <= 0:
             continue
         hatch = msp.add_hatch(color=256, dxfattribs={"layer": _fill_layer(doc, rules, r.type)})
-        area = box(r.x, r.y, r.x2, r.y2).difference(walls)
+        area = r.poly().difference(walls)
         if void is not None:
             area = area.difference(void)
         for poly in polys(area):
@@ -204,15 +204,28 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
             msp.add_lwpolyline(ring[:-1], close=True, dxfattribs={"layer": L["walls"]})
 
     # --- doors and windows -------------------------------------------------------
+    plan_cut = float(rules.get("stairs", {}).get("cut_mm", 1200))
     for o in geo.openings:
         t = geo.thickness[o.id]
         item = o.item
         if isinstance(item, Window):
-            for off in (-t / 2, 0, t / 2):
+            sill, _ = window_span(item, rules)
+            att = {"layer": L["windows"]}
+            if sill >= plan_cut:
+                att["linetype"] = "DASHED"  # above the plan cut (a ventilator): seen from below, so dashed
+            mid = (o.start + o.end) / 2
+            if item.style == "sliding":  # the frame's two faces, and two panes side by side, overlapping
+                lines = [((o.start, -t / 2), (o.end, -t / 2)), ((o.start, t / 2), (o.end, t / 2)),
+                         ((o.start, -t / 8), (mid + 40, -t / 8)), ((mid - 40, t / 8), (o.end, t / 8))]
+            else:  # casement, fixed, ventilator, french: frame faces and the glass line
+                lines = [((o.start, off), (o.end, off)) for off in (-t / 2, 0, t / 2)]
+                if item.style in ("casement", "french") and o.end - o.start > 900:
+                    lines.append(((mid, -t / 2), (mid, t / 2)))  # a mullion between two sashes
+            for (a0, f0), (a1, f1) in lines:
                 if o.orient == "H":
-                    msp.add_line((o.start, o.coord + off), (o.end, o.coord + off), dxfattribs={"layer": L["windows"]})
+                    msp.add_line((a0, o.coord + f0), (a1, o.coord + f1), dxfattribs=att)
                 else:
-                    msp.add_line((o.coord + off, o.start), (o.coord + off, o.end), dxfattribs={"layer": L["windows"]})
+                    msp.add_line((o.coord + f0, a0), (o.coord + f1, a1), dxfattribs=att)
             continue
 
         if item.kind == "opening":
@@ -223,13 +236,17 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
                     msp.add_line((o.coord + off, o.start), (o.coord + off, o.end), dxfattribs={"layer": L["doors"], "linetype": "DASHED"})
             continue
 
-        width = o.end - o.start
-        P, Q, R = door_swing(plan, o, t)
-        msp.add_line(P, Q, dxfattribs={"layer": L["doors"]})
-        a1 = math.degrees(math.atan2(Q[1] - P[1], Q[0] - P[0])) % 360
-        a2 = math.degrees(math.atan2(R[1] - P[1], R[0] - P[0])) % 360
-        start, end = (a1, a2) if (a2 - a1) % 360 <= 180 else (a2, a1)
-        msp.add_arc(P, width, start, end, dxfattribs={"layer": L["doors"]})
+        if item.style == "sliding":
+            for a, b in sliding_panels(o, t):
+                msp.add_line(a, b, dxfattribs={"layer": L["doors"]})
+            continue
+        for P, Q, R in door_leaves(plan, o, t):
+            leaf = math.hypot(Q[0] - P[0], Q[1] - P[1])
+            msp.add_line(P, Q, dxfattribs={"layer": L["doors"]})
+            a1 = math.degrees(math.atan2(Q[1] - P[1], Q[0] - P[0])) % 360
+            a2 = math.degrees(math.atan2(R[1] - P[1], R[0] - P[0])) % 360
+            start, end = (a1, a2) if (a2 - a1) % 360 <= 180 else (a2, a1)
+            msp.add_arc(P, leaf, start, end, dxfattribs={"layer": L["doors"]})
 
     _draw_stairs(msp, whole, storey, L, rules)
 
@@ -267,8 +284,8 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         x1, y1, x2, y2 = fp
         first = ext / 2 + dcfg["first_offset_mm"] * scale
         gap = dcfg["row_gap_mm"] * scale
-        xs = sorted({round(v, 1) for r in plan.rooms for v in (r.x, r.x2)})
-        ys = sorted({round(v, 1) for r in plan.rooms for v in (r.y, r.y2)})
+        xs = sorted({round(v, 1) for r in plan.rooms for c in r.cells() for v in (c[0], c[0] + c[2])})
+        ys = sorted({round(v, 1) for r in plan.rooms for c in r.cells() for v in (c[1], c[1] + c[3])})
 
         text = (lambda a, b: ftin(b - a)) if feet(rules) else (lambda a, b: "<>")
 
@@ -295,7 +312,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
 
         if rules["drawing"].get("title_block", True):
             carpet = sum(clear_area_m2(plan, r, rules) for r in plan.rooms)
-            built = sum(p.area for p in polys(unary_union([box(r.x, r.y, r.x2, r.y2) for r in plan.rooms]).buffer(ext / 2, join_style="mitre"))) / 1e6
+            built = sum(p.area for p in polys(unary_union([r.poly() for r in plan.rooms]).buffer(ext / 2, join_style="mitre"))) / 1e6
             lines = [
                 plan.name.upper() if single else f"{plan.name.upper()} · {storey_name(whole, storey).upper()}",
                 f"SCALE 1:{scale}   ·   DIMENSIONS IN {'FT-IN' if feet(rules) else 'MM'} TO WALL CENTRELINES   ·   AREAS ARE CLEAR (CARPET) AREAS",

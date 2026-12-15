@@ -117,6 +117,10 @@ stairs:
   cut_mm: 1200              # plan cut height: steps above it are dashed on the lower floor
   door_clearance_mm: 600    # a door may not open onto a stair flight or stairwell within this distance
 
+# Your own furniture kinds (add_furniture_kind): label, w / d / h in mm, slot (furniture, upholstery, fixtures,
+# plants), parts (boxes and cylinders in fractions of the piece) and plan lines. Empty: only the built-in kinds.
+furniture_kinds: {}
+
 # 3D model (GLB, IFC, web viewer, 3D preview). Floors take each room type's `fill` colour.
 # Colours are RGB, or RGBA where the 4th value is opacity 0-255.
 model3d:

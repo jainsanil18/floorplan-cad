@@ -17,8 +17,8 @@ from .render3d import render_png as render_png_3d
 from .viewer import export_html
 from . import furniture as FU
 from .model import (
-    OUTSIDE, SIDES, Door, Furniture, Plan, Room, Stair, Storey, Window, clear_area_m2, clear_size, elevation, floor_to_floor,
-    storey_count, storey_name,
+    DOOR_STYLES, OUTSIDE, SIDES, WINDOW_STYLES, Door, Furniture, Plan, Room, Stair, Storey, Window, clear_area_m2, clear_size,
+    door_height, elevation, floor_to_floor, storey_count, storey_name, window_span,
 )
 from .stairs import SHAPES, stair_geom
 from .paths import default_workdir  # noqa: F401 - default_workdir is re-exported
@@ -135,6 +135,8 @@ class PlanSession:
             rooms.append({
                 "name": r.name, "type": r.type, "storey": storey_name(p, r.storey),
                 "centreline": {"x": r.x, "y": r.y, "width": r.w, "depth": r.h, "x2": r.x2, "y2": r.y2},
+                **({"parts": [{"part": i + 1, "x": q[0], "y": q[1], "width": q[2], "depth": q[3]} for i, q in enumerate(r.parts)]}
+                   if r.parts else {}),
                 "clear_mm": [round(w), round(d)], "clear_area_m2": round(clear_area_m2(p, r, R), 2),
             })
         s = summarize(validate(p, R))
@@ -188,12 +190,51 @@ class PlanSession:
         self.plan.rooms.append(Room(name, type.lower(), float(x), float(y), float(width), float(depth), self._storey(storey)))
         return self._after_edit(f"added room {name}")
 
+    def extend_room(self, name: str, x: float, y: float, width: float, depth: float) -> dict:
+        """Add a rectangle to a room, making it L-, T- or U-shaped: it must share an edge with the room."""
+        r = self.plan.room(name)
+        if float(width) <= 0 or float(depth) <= 0:
+            raise ValueError("width and depth must be positive")
+        from shapely.geometry import box
+
+        new = box(float(x), float(y), float(x) + float(width), float(y) + float(depth))
+        here = r.poly()
+        if here.intersection(new).area > 1:
+            raise ValueError(f"that rectangle overlaps {r.name} itself; a part must sit beside the room, edge to edge")
+        if here.intersection(new).length < 100:
+            raise ValueError(f"that rectangle doesn't share an edge with {r.name} (bounds {[round(v) for v in r.bounds()]}); "
+                             "a part must touch the room along a wall")
+        r.parts.append([float(x), float(y), float(width), float(depth)])
+        out = self._after_edit(f"extended {r.name} with part {len(r.parts)} ({float(width):.0f} x {float(depth):.0f} mm)")
+        out["part"] = len(r.parts)
+        return out
+
+    def remove_room_part(self, name: str, part: int) -> dict:
+        """Take a rectangle off a room (1 = its first extra part). Windows and doors on it go too."""
+        r = self.plan.room(name)
+        part = int(part)
+        if not 1 <= part <= len(r.parts):
+            raise ValueError(f"{r.name} has {len(r.parts)} extra part{'s' if len(r.parts) != 1 else ''}" +
+                             (f" (1 to {len(r.parts)})" if r.parts else "") + "; part 0 is the room itself")
+        del r.parts[part - 1]
+        n = r.name.lower()
+        self.plan.windows = [w for w in self.plan.windows if not (w.room.lower() == n and w.part == part)]
+        self.plan.doors = [d for d in self.plan.doors if not (d.room_a.lower() == n and d.room_b.lower() == OUTSIDE and d.part == part)]
+        for it in [*self.plan.windows, *self.plan.doors]:
+            if (getattr(it, "room", None) or it.room_a).lower() == n and it.part > part:
+                it.part -= 1
+        return self._after_edit(f"removed part {part} of {r.name}")
+
     def update_room(self, name: str, new_name: str | None = None, type: str | None = None,
                     x: float | None = None, y: float | None = None, width: float | None = None, depth: float | None = None) -> dict:
         r = self.plan.room(name)
+        dx = float(x) - r.x if x is not None else 0.0
+        dy = float(y) - r.y if y is not None else 0.0
         for attr, val in (("x", x), ("y", y), ("w", width), ("h", depth)):
             if val is not None:
                 setattr(r, attr, float(val))
+        if dx or dy:  # moving a room moves all of it, its other parts too
+            r.parts = [[p[0] + dx, p[1] + dy, p[2], p[3]] for p in r.parts]
         if type:
             r.type = type.lower()
         if new_name and new_name != r.name:
@@ -231,7 +272,10 @@ class PlanSession:
 
     # ---- doors and windows ----------------------------------------------------
     def add_door(self, room_a: str, room_b: str, width: float | None = None, position: float = 0.5,
-                 kind: str = "door", side: str | None = None, swing_into: str | None = None, hinge: str = "start") -> dict:
+                 kind: str = "door", side: str | None = None, swing_into: str | None = None, hinge: str = "start",
+                 style: str = "single", height: float | None = None, part: int = 0) -> dict:
+        if style not in DOOR_STYLES:
+            raise ValueError(f"style must be one of {', '.join(DOOR_STYLES)}")
         a = self.plan.room(room_a).name
         b = OUTSIDE if room_b.lower() == OUTSIDE else self.plan.room(room_b).name
         if kind not in ("door", "opening"):
@@ -241,20 +285,37 @@ class PlanSession:
         if hinge not in ("start", "end"):
             raise ValueError("hinge must be 'start' or 'end'")
         width = float(width) if width else door_default_width(self.plan, self.rules, a, b)
-        d = Door(self.plan.next_id("D"), a, b, width, float(position), kind, swing_into, side.upper() if side else None, hinge)
+        d = Door(self.plan.next_id("D"), a, b, width, float(position), kind, swing_into, side.upper() if side else None, hinge,
+                 style, float(height) if height else None, int(part))
+        if part and b == OUTSIDE:
+            self.plan.room(a).cell(int(part))  # raises if the room has no such part
         self.plan.doors.append(d)
-        out = self._after_edit(f"added {kind} {d.id} ({width:.0f} mm) between {a} and {b}")
+        what = kind if kind == "opening" else f"{style} door"
+        out = self._after_edit(f"added {what} {d.id} ({width:.0f} mm wide, {door_height(d, self.rules):.0f} mm tall) between {a} and {b}")
         out["id"] = d.id
         return out
 
-    def add_window(self, room: str, side: str, width: float | None = None, position: float = 0.5) -> dict:
+    def add_window(self, room: str, side: str, width: float | None = None, position: float = 0.5,
+                   style: str = "casement", height: float | None = None, sill: float | None = None, part: int = 0) -> dict:
         r = self.plan.room(room).name
+        if part:
+            self.plan.room(room).cell(int(part))  # raises if the room has no such part
         if side.upper() not in SIDES:
             raise ValueError("side must be N, S, E or W")
-        width = float(width) if width else float(self.rules["windows"]["default_width_mm"])
-        w = Window(self.plan.next_id("W"), r, side.upper(), width, float(position))
+        if style not in WINDOW_STYLES:
+            raise ValueError(f"style must be one of {', '.join(WINDOW_STYLES)}")
+        if width:
+            width = float(width)
+        elif style == "ventilator":
+            width = 600.0
+        else:
+            width = float(self.rules["windows"]["default_width_mm"])
+        w = Window(self.plan.next_id("W"), r, side.upper(), width, float(position), style,
+                   float(height) if height else None, float(sill) if sill is not None else None, int(part))
         self.plan.windows.append(w)
-        out = self._after_edit(f"added window {w.id} ({width:.0f} mm) on the {side.upper()} side of {r}")
+        lo, hi = window_span(w, self.rules)
+        out = self._after_edit(f"added {style} window {w.id} ({width:.0f} mm wide, {lo:.0f} to {hi:.0f} mm above the floor) "
+                               f"on the {side.upper()} side of {r}")
         out["id"] = w.id
         return out
 
@@ -287,7 +348,7 @@ class PlanSession:
     # ---- furniture ------------------------------------------------------------
     def _furniture_summary(self, f: Furniture) -> dict:
         out = {"id": f.id, "room": f.room, "kind": f.kind, "facing": f.facing, "centre_in_room_mm": [f.x, f.y],
-               "size_mm": [f.w, f.d], "height_mm": f.height or FU.KINDS.get(f.kind, FU.KINDS["furniture"])["h"]}
+               "size_mm": [f.w, f.d], "height_mm": f.height or FU.all_kinds(self.rules).get(f.kind, FU.KINDS["furniture"])["h"]}
         if f.label:
             out["label"] = f.label
         if f.outline:
@@ -314,19 +375,19 @@ class PlanSession:
                       width: float | None = None, depth: float | None = None, height: float | None = None,
                       label: str = "") -> dict:
         r = self.plan.room(room)
-        FU.kind_info(kind)
+        info = FU.kind_info(kind, self.rules)
         if against and against.upper() not in SIDES:
             raise ValueError("against must be N, S, E or W: the wall its back goes to")
         if facing and facing.upper() not in SIDES:
             raise ValueError("facing must be N, S, E or W")
         facing = (facing or ({"N": "S", "S": "N", "E": "W", "W": "E"}[against.upper()] if against else "N")).upper()
-        fw, fd = FU.footprint_size(kind, facing, width, depth)
+        fw, fd = FU.footprint_size(kind, facing, width, depth, self.rules)
         cw, cd = clear_size(self.plan, r, self.rules)
         f = Furniture(self.plan.next_id("F"), r.name, kind, round(cw / 2, 1), round(cd / 2, 1), round(fw, 1), round(fd, 1),
                       facing, float(height) if height else None, label)
         self._place(f, against, position, x, y)
         self.plan.furniture.append(f)
-        out = self._after_edit(f"added {FU.KINDS[kind]['label'].lower()} {f.id} in {r.name}")
+        out = self._after_edit(f"added {info['label'].lower()} {f.id} in {r.name}")
         out["id"] = f.id
         out["furniture"] = self._furniture_summary(f)
         return out
@@ -342,7 +403,7 @@ class PlanSession:
                 cw, cd = clear_size(self.plan, self.plan.room(f.room), self.rules)
                 f.x, f.y = round(cw / 2, 1), round(cd / 2, 1)
         if kind:
-            FU.kind_info(kind)
+            FU.kind_info(kind, self.rules)
             f.kind = kind
         if against and not facing:
             facing = {"N": "S", "S": "N", "E": "W", "W": "E"}[against.upper()]
@@ -358,7 +419,7 @@ class PlanSession:
                 f.facing = facing
         if width or depth:  # a new size: the drawing's lines no longer fit, so draw the usual symbol
             along, deep = (f.w, f.d) if f.facing in ("N", "S") else (f.d, f.w)
-            f.w, f.d = FU.footprint_size(f.kind, f.facing, width or along, depth or deep)
+            f.w, f.d = FU.footprint_size(f.kind, f.facing, width or along, depth or deep, self.rules)
             f.outline, f.shape = [], []
         if height is not None:
             f.height = float(height) or None
@@ -381,7 +442,7 @@ class PlanSession:
             return self.update_furniture(it.id, **{k: v for k, v in changes.items() if k in (
                 "room", "kind", "against", "position", "x", "y", "facing", "width", "depth", "height", "label")})
         allowed = {"width", "position", "side", "kind", "swing_into", "hinge", "room", "room_a", "room_b",
-                   "direction", "shape", "tread", "start", "first_flight"}
+                   "direction", "shape", "tread", "start", "first_flight", "style", "height", "sill", "part"}
         for k, v in changes.items():
             if v is None:
                 continue
@@ -389,8 +450,17 @@ class PlanSession:
                 raise ValueError(f"{it.id} has no field {k!r}")
             if k in ("width", "position", "tread", "start"):
                 v = float(v)
+            if k in ("height", "sill"):  # 0 or a negative height: back to the usual one
+                v = None if (k == "height" and float(v) <= 0) or (k == "sill" and float(v) < 0) else float(v)
+            if k == "style":
+                ok = DOOR_STYLES if isinstance(it, Door) else WINDOW_STYLES if isinstance(it, Window) else ()
+                if v not in ok:
+                    raise ValueError(f"style must be one of {', '.join(ok)}")
             if k == "first_flight":
                 v = int(v) or None
+            if k == "part":
+                v = int(v)
+                self.plan.room(it.room if isinstance(it, Window) else it.room_a).cell(v)  # raises if no such part
             if k == "side":
                 v = v.lower() if isinstance(it, Stair) else v.upper()
             if k == "direction":

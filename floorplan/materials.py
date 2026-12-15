@@ -1,8 +1,9 @@
 """Materials and finishes for the 3D model: what walls, floors, doors, glass, stairs and rails look like.
 
-A material is either drawn by code from a pattern and a few colours (wood, planks, tiles, bricks, marble,
-speckle, brushed metal, noise, solid), or an image file (an uploaded photo of a texture). Both live in the
-rules' `materials` section; `finishes` says which material each part of the building uses. The textures
+A material is drawn by code from a pattern and a few colours (wood, planks, tiles, bricks, marble, speckle,
+brushed metal, noise, solid), drawn from shapes (a `drawing`: one repeat of the texture as rectangles, circles,
+polygons and lines, which is how Claude designs a texture of its own, such as herringbone or hexagon tiles), or an
+image file (an uploaded photo of a texture). All live in the rules' `materials` section; `finishes` says which material each part of the building uses. The textures
 repeat every `size_mm`, so a 600 mm tile looks 600 mm wide in 3D whatever the room size.
 
 Patterns are deterministic and tile seamlessly, so the same rules always give the same look.
@@ -162,6 +163,107 @@ def _pattern_jpeg(pattern: str, colors: tuple, seed: str) -> bytes:
     return buf.getvalue()
 
 
+# ---- textures drawn from shapes ----------------------------------------------------------------------
+SHAPES = ("rect", "circle", "ellipse", "polygon", "line")
+MAX_SHAPES = 600
+
+
+def _xy(v, what: str) -> tuple[float, float]:
+    try:
+        x, y = (float(a) for a in v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}: give a point as [x, y]") from None
+    return x, y
+
+
+def check_drawing(d) -> dict:
+    """Validate a drawing and return it in a clean form. A drawing is one repeat of the texture on a square from
+    0 to 1 (x to the right, y down): {"background": "#rrggbb", "shapes": [...], "noise": 0..0.5}. Each shape has a
+    type and its colours: rect {x, y, w, h}, circle {cx, cy, r}, ellipse {cx, cy, rx, ry}, polygon {points: [[x, y],
+    ...]}, line {points: [[x, y], ...]}, with fill, stroke ('#rrggbb') and width (stroke width, a fraction of the
+    square). Shapes may cross the edges: what goes off one side comes back on the other, so the texture tiles."""
+    if not isinstance(d, dict):
+        raise ValueError("a drawing is {background, shapes: [...]}")
+    unknown = set(d) - {"background", "shapes", "noise"}
+    if unknown:
+        raise ValueError(f"a drawing has background, shapes and noise; not {', '.join(sorted(unknown))}")
+    shapes = d.get("shapes") or []
+    if not isinstance(shapes, list):
+        raise ValueError("shapes is a list")
+    if len(shapes) > MAX_SHAPES:
+        raise ValueError(f"at most {MAX_SHAPES} shapes in a drawing")
+    noise = float(d.get("noise", 0.08))
+    if not 0 <= noise <= 0.5:
+        raise ValueError("noise (a little variation over the flat colours) is between 0 and 0.5")
+    out = {"background": to_hex(d.get("background") or "#cccccc"), "shapes": [], "noise": noise}
+    for i, sh in enumerate(shapes):
+        what = f"shape {i + 1}"
+        if not isinstance(sh, dict) or sh.get("type") not in SHAPES:
+            raise ValueError(f"{what}: type is one of {', '.join(SHAPES)}")
+        t, c = sh["type"], {"type": sh["type"]}
+        for k in ("fill", "stroke"):
+            if sh.get(k):
+                c[k] = to_hex(sh[k])
+        if "width" in sh:
+            c["width"] = float(sh["width"])
+            if not 0 < c["width"] <= 0.5:
+                raise ValueError(f"{what}: width is a fraction of the square, above 0 and at most 0.5")
+        keys = {"rect": ("x", "y", "w", "h"), "circle": ("cx", "cy", "r"), "ellipse": ("cx", "cy", "rx", "ry")}.get(t)
+        if keys:
+            try:
+                c.update({k: float(sh[k]) for k in keys})
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(f"{what}: a {t} needs {', '.join(keys)} (numbers, 0..1 is the square)") from None
+        else:
+            pts = sh.get("points")
+            if not isinstance(pts, list) or len(pts) < (3 if t == "polygon" else 2):
+                raise ValueError(f"{what}: a {t} needs points [[x, y], ...]")
+            c["points"] = [list(_xy(q, what)) for q in pts]
+        if t == "line" and "stroke" not in c:
+            c["stroke"] = c.pop("fill", None) or "#000000"
+        if t != "line" and "fill" not in c and "stroke" not in c:
+            raise ValueError(f"{what}: give it a fill or a stroke colour")
+        out["shapes"].append(c)
+    return out
+
+
+def draw_texture(drawing: dict, px: int = PX) -> bytes:
+    """Draw a (checked) drawing as a seamless PNG, px square."""
+    from PIL import ImageDraw
+
+    d = check_drawing(drawing)
+    ss = px * 2  # drawn at twice the size, then scaled down: smooth edges
+    im = Image.new("RGB", (ss, ss), to_rgb(d["background"]))
+    g = ImageDraw.Draw(im)
+    for sh in d["shapes"]:
+        fill, stroke = sh.get("fill"), sh.get("stroke")
+        w = max(1, round(sh.get("width", 0.004) * ss)) if stroke else 0
+        for ox in (-1, 0, 1):  # every shape is drawn in the 8 squares around too, so edges wrap
+            for oy in (-1, 0, 1):
+                f = lambda x, y: ((x + ox) * ss, (y + oy) * ss)  # noqa: E731
+                t = sh["type"]
+                if t == "rect":
+                    box = [*f(sh["x"], sh["y"]), *f(sh["x"] + sh["w"], sh["y"] + sh["h"])]
+                    g.rectangle([min(box[0], box[2]), min(box[1], box[3]), max(box[0], box[2]), max(box[1], box[3])],
+                                fill=fill, outline=stroke, width=w)
+                elif t in ("circle", "ellipse"):
+                    rx, ry = (sh["r"], sh["r"]) if t == "circle" else (sh["rx"], sh["ry"])
+                    g.ellipse([*f(sh["cx"] - abs(rx), sh["cy"] - abs(ry)), *f(sh["cx"] + abs(rx), sh["cy"] + abs(ry))],
+                              fill=fill, outline=stroke, width=w)
+                elif t == "polygon":
+                    g.polygon([f(*q) for q in sh["points"]], fill=fill, outline=stroke, width=w)
+                else:
+                    g.line([f(*q) for q in sh["points"]], fill=stroke, width=w, joint="curve")
+    im = im.resize((px, px), Image.LANCZOS)
+    if d["noise"]:
+        a = np.asarray(im, np.float32)
+        n = (fbm("drawing", size=px, base=8, octaves=4) - 0.5) * 2 * d["noise"]
+        im = Image.fromarray(np.clip(a * (1 + n[..., None]), 0, 255).astype(np.uint8), "RGB")
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
 # ---- the library ------------------------------------------------------------------------------
 def texture_dirs() -> list[Path]:
     return [studio_dir() / "textures", Path(__file__).parent / "textures"]
@@ -196,10 +298,26 @@ def image_bytes(rules: dict, mid: str) -> tuple[bytes, str] | None:
     if m.get("texture"):
         p = texture_file(m["texture"])
         return p.read_bytes(), "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
-    pat = m.get("pattern", "solid")
+    pat = m.get("pattern") or "solid"
     if pat == "solid":
         return None
     return _pattern_jpeg(pat, tuple(to_hex(c) for c in m.get("colors") or [m.get("color", "#cccccc")]), mid), "image/jpeg"
+
+
+def swatch(rules: dict, mid: str, tile_px: int = 256) -> Path:
+    """A picture of a material as Claude and the person see it: 2 x 2 repeats (so the seams show) of its texture,
+    or its plain colour. Saved in the Studio's cache; returns the file."""
+    b = image_bytes(rules, mid)
+    im = (Image.open(io.BytesIO(b[0])).convert("RGB") if b else Image.new("RGB", (8, 8), base_color(rules, mid)))
+    im = im.resize((tile_px, tile_px), Image.LANCZOS)
+    out = Image.new("RGB", (tile_px * 2, tile_px * 2))
+    for x in (0, tile_px):
+        for y in (0, tile_px):
+            out.paste(im, (x, y))
+    f = studio_dir() / "cache" / f"swatch-{mid}.png"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    out.save(f)
+    return f
 
 
 def data_url(rules: dict, mid: str) -> str | None:
@@ -246,7 +364,8 @@ def describe(rules: dict) -> dict:
     out = {}
     for mid, m in lib.items():
         out[mid] = {"name": m.get("name", mid), "kind": m.get("kind", "any"),
-                    "source": "image " + m["texture"] if m.get("texture") else f"pattern {m.get('pattern', 'solid')}",
+                    "source": (f"drawing ({len((m['drawing'] or {}).get('shapes') or [])} shapes)" if m.get("drawing")
+                               else "image " + m["texture"] if m.get("texture") else f"pattern {m.get('pattern') or 'solid'}"),
                     "color": to_hex(base_color(rules, mid)), "size_mm": m.get("size_mm", 1000),
                     "roughness": m.get("roughness", 0.8), "metalness": m.get("metalness", 0.0),
                     "opacity": m.get("opacity", 1.0), "builtin": mid in builtin}
@@ -278,36 +397,81 @@ def import_image(src: bytes | str | Path, mid: str) -> str:
     return name
 
 
-def new_material(name: str, *, pattern: str | None = None, colors: list | None = None, image: bytes | str | Path | None = None,
-                 size_mm: float = 1000, roughness: float = 0.8, metalness: float = 0.0, opacity: float = 1.0,
-                 kind: str = "any", existing: dict | None = None) -> tuple[str, dict]:
-    """Validate and build a material entry (and copy its image). Returns (id, entry)."""
-    if not name.strip():
-        raise ValueError("give the material a name")
-    if (pattern is None) == (image is None):
-        raise ValueError("give either an image or a pattern (with colours)")
-    if not 10 <= float(size_mm) <= 20000:
+KINDS = ("any", "walls", "floors", "doors", "glass", "stairs", "rails")
+
+
+def _check_numbers(size_mm=None, roughness=None, metalness=None, opacity=None, kind=None) -> None:
+    if size_mm is not None and not 10 <= float(size_mm) <= 20000:
         raise ValueError("size_mm (how wide one repeat of the texture is) must be between 10 and 20000")
     for k, v in (("roughness", roughness), ("metalness", metalness), ("opacity", opacity)):
-        if not 0 <= float(v) <= 1:
+        if v is not None and not 0 <= float(v) <= 1:
             raise ValueError(f"{k} must be between 0 and 1")
-    if float(opacity) < 0.05:
+    if opacity is not None and float(opacity) < 0.05:
         raise ValueError("opacity below 0.05 makes the part invisible")
+    if kind is not None and kind not in KINDS:
+        raise ValueError(f"kind is one of {', '.join(KINDS)}")
+
+
+def _source(mid: str, pattern=None, colors=None, image=None, drawing=None) -> dict:
+    """The part of an entry that says how the texture is made (exactly one of pattern, image, drawing)."""
+    if sum(x is not None for x in (pattern, image, drawing)) != 1:
+        raise ValueError("give one of: a pattern (with colours), a drawing, or an image")
+    if image is not None:
+        return {"texture": import_image(image, mid)}
+    if drawing is not None:
+        d = check_drawing(drawing)
+        out_dir = studio_dir() / "textures"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"{mid}.png").write_bytes(draw_texture(d))
+        return {"texture": f"{mid}.png", "drawing": d}
+    if pattern not in PATTERNS:
+        raise ValueError(f"pattern must be one of {', '.join(PATTERNS)}")
+    cols = [to_hex(c) for c in (colors or [])]
+    if not cols:
+        raise ValueError("a pattern needs colours, e.g. ['#b8895a', '#d4ad7d']")
+    return {"pattern": pattern, "colors": cols}
+
+
+def new_material(name: str, *, pattern: str | None = None, colors: list | None = None, image: bytes | str | Path | None = None,
+                 drawing: dict | None = None, size_mm: float = 1000, roughness: float = 0.8, metalness: float = 0.0,
+                 opacity: float = 1.0, kind: str = "any", existing: dict | None = None) -> tuple[str, dict]:
+    """Validate and build a material entry (and copy or draw its image). Returns (id, entry)."""
+    if not name.strip():
+        raise ValueError("give the material a name")
+    if sum(x is not None for x in (pattern, image, drawing)) != 1:
+        raise ValueError("give one of: a pattern (with colours), a drawing, or an image")
+    _check_numbers(size_mm, roughness, metalness, opacity, kind)
     mid, base, n = slug(name), slug(name), 2
     while existing and mid in existing:
         mid, n = f"{base}_{n}", n + 1
     entry: dict = {"name": name.strip(), "kind": kind, "size_mm": float(size_mm), "roughness": float(roughness),
                    "metalness": float(metalness), "opacity": float(opacity)}
-    if image is not None:
-        entry["texture"] = import_image(image, mid)
-    else:
-        if pattern not in PATTERNS:
-            raise ValueError(f"pattern must be one of {', '.join(PATTERNS)}")
-        cols = [to_hex(c) for c in (colors or [])]
-        if not cols:
-            raise ValueError("a pattern needs colours, e.g. ['#b8895a', '#d4ad7d']")
-        entry["pattern"], entry["colors"] = pattern, cols
+    entry.update(_source(mid, pattern, colors, image, drawing))
     return mid, entry
+
+
+def changed_material(old: dict, mid: str, *, name=None, pattern=None, colors=None, image=None, drawing=None,
+                     size_mm=None, roughness=None, metalness=None, opacity=None, kind=None) -> dict:
+    """A material with some things changed (None = keep). Colours alone recolour its pattern; a new pattern,
+    drawing or image replaces how the texture is made. The returned entry names every key, with None for the
+    ones that no longer apply, so it replaces a built-in material's values too."""
+    _check_numbers(size_mm, roughness, metalness, opacity, kind)
+    if name is not None and not str(name).strip():
+        raise ValueError("give the material a name")
+    new = {**old}
+    for k, v in (("name", name and str(name).strip()), ("size_mm", size_mm), ("roughness", roughness),
+                 ("metalness", metalness), ("opacity", opacity), ("kind", kind)):
+        if v is not None:
+            new[k] = float(v) if k in ("size_mm", "roughness", "metalness", "opacity") else v
+    if colors is not None and pattern is None and image is None and drawing is None:
+        if not old.get("pattern") or old.get("texture"):
+            raise ValueError("only a pattern material can be recoloured; give a new pattern, drawing or image instead")
+        pattern = old["pattern"]
+    if pattern is not None or image is not None or drawing is not None:
+        for k in ("texture", "pattern", "colors", "drawing", "color"):
+            new[k] = None
+        new.update(_source(mid, pattern, colors if colors is not None else old.get("colors"), image, drawing))
+    return new
 
 
 # ---- UV mapping ------------------------------------------------------------------------------

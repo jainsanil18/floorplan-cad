@@ -16,15 +16,20 @@ from .model import (
     Window,
     all_openings,
     clear_area_m2,
-    clear_rect,
+    clear_poly,
+    DOOR_STYLES,
+    WINDOW_STYLES,
     clear_size,
+    door_height,
     footprint,
     room_type_rules,
     storey_count,
     storey_name,
     storey_plan,
     wall_segments,
+    wall_height,
     wall_thickness,
+    window_span,
 )
 from .stairs import blocked_areas, stair_geom
 
@@ -94,11 +99,27 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
         if short > 0 and long_ / short > t["max_aspect"]:
             warn("aspect", r.name, f"{long_ / short:.1f}:1 is longer and thinner than the {t['max_aspect']}:1 guide for a {r.type}")
 
+    for r in plan.rooms:  # a room of several rectangles: each must be real, joined to the rest, and not overlap them
+        if not r.parts:
+            continue
+        cs = r.cells()
+        if any(c[2] <= 0 or c[3] <= 0 for c in cs[1:]):
+            err("geometry", r.name, "every part of the room needs a positive width and depth")
+            continue
+        for i, a in enumerate(cs):
+            for b in cs[i + 1:]:
+                if min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]) > EPS and min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) > EPS:
+                    err("overlap", r.name, "two parts of this room overlap; parts should meet edge to edge")
+        if r.poly().buffer(EPS).geom_type != "Polygon":
+            err("geometry", r.name, "its parts don't all touch: each part must share an edge with another part of the room")
+
     for i, a in enumerate(plan.rooms):
         for b in plan.rooms[i + 1:]:
-            ox = min(a.x2, b.x2) - max(a.x, b.x)
-            oy = min(a.y2, b.y2) - max(a.y, b.y)
-            if ox > EPS and oy > EPS:
+            hits = [(min(p[0] + p[2], q[0] + q[2]) - max(p[0], q[0]), min(p[1] + p[3], q[1] + q[3]) - max(p[1], q[1]))
+                    for p in a.cells() for q in b.cells()]
+            hits = [(ox, oy) for ox, oy in hits if ox > EPS and oy > EPS]
+            if hits:
+                ox, oy = max(hits, key=lambda h: h[0] * h[1])
                 err("overlap", f"{a.name} / {b.name}", f"these rooms overlap by {ox:.0f} x {oy:.0f} mm")
 
     fp = footprint(plan)
@@ -170,16 +191,34 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
         if pair in forbidden:
             err("adjacency", d.id, f"rules forbid a door between a {plan.room(d.room_a).type} and a {plan.room(d.room_b).type}")
 
-    # natural light
-    win_h = rules["windows"]["height_mm"]
+    # natural light: each window's own height
     for r in plan.rooms:
         ratio = room_type_rules(rules, r.type).get("window_ratio", 0)
         if not ratio:
             continue
-        glazed = sum(w.width * win_h for w in plan.windows if w.room.lower() == r.name.lower()) / 1e6
+        mine = [w for w in plan.windows if w.room.lower() == r.name.lower()]
+        glazed = sum(w.width * (window_span(w, rules)[1] - window_span(w, rules)[0]) for w in mine) / 1e6
         need = ratio * clear_area_m2(plan, r, rules)
         if glazed < need - 1e-6:
-            err("light", r.name, f"glazed area {glazed:.2f} m² is under {need:.2f} m² ({ratio:.0%} of floor area, windows {win_h} mm tall); add or widen a window on an outside wall")
+            err("light", r.name, f"glazed area {glazed:.2f} m² is under {need:.2f} m² ({ratio:.0%} of floor area); add, widen or heighten a window on an outside wall")
+
+    # door and window sizes and styles: they must fit in the wall's height
+    for d in plan.doors:
+        if d.style not in DOOR_STYLES:
+            err("opening", d.id, f"door style {d.style!r} is not one of {', '.join(DOOR_STYLES)}")
+        if d.kind == "door" and plan.has_room(d.room_a):
+            H = wall_height(whole, rules, storey)
+            if not 1500 <= door_height(d, rules) <= H:
+                err("opening", d.id, f"door {door_height(d, rules):.0f} mm tall must be between 1500 mm and the wall height ({H:.0f} mm)")
+    for w in plan.windows:
+        if w.style not in WINDOW_STYLES:
+            err("opening", w.id, f"window style {w.style!r} is not one of {', '.join(WINDOW_STYLES)}")
+        if plan.has_room(w.room):
+            sill, head = window_span(w, rules)
+            H = wall_height(whole, rules, storey)
+            if sill < 0 or head - sill < 150 or head > H:
+                err("opening", w.id, f"window from {sill:.0f} to {head:.0f} mm above the floor doesn't fit a {H:.0f} mm wall "
+                                     "(sill at least 0, at least 150 mm of glass, top at most the wall height)")
 
     # doors that open onto a stair flight or into a stairwell
     blocked = blocked_areas(whole, rules, storey)
@@ -217,7 +256,7 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
             except (KeyError, ValueError) as e:
                 warn("furniture-room", f.id, str(e))
                 continue
-            room = box(*clear_rect(plan, plan.room(f.room), rules))
+            room = clear_poly(plan, plan.room(f.room), rules)
             out = fp.difference(room.buffer(50, join_style="mitre")).area
             if out > 0.1 * fp.area:
                 warn("furniture-outside", f.id, f"this {f.kind.replace('_', ' ')} sticks out of {f.room} through a wall; move it or make it smaller")
@@ -288,11 +327,11 @@ def _building_issues(plan: Plan, rules: dict) -> list[Issue]:
             err("stair-fit", st.id, f"a {g.stair.shape} stair of {g.risers} risers needs {g.need[0]:.0f} x {g.need[1]:.0f} mm clear (length x width) and {room.name} has {g.have[0]:.0f} x {g.have[1]:.0f}; enlarge the room or change shape, direction or width")
         if g.storey + 1 < n_storeys:
             upper = [r for r in plan.rooms if r.storey == g.storey + 1]
-            floor = unary_union([box(r.x, r.y, r.x2, r.y2) for r in upper]) if upper else None
+            floor = unary_union([r.poly() for r in upper]) if upper else None
             if floor is None or g.arrival.difference(floor).area > 0.02 * g.arrival.area:
                 err("stair-arrival", st.id, f"the top of the stair arrives where {storey_name(plan, g.storey + 1)} has no floor; put a room (e.g. a landing) over {room.name}")
             else:
-                inside = [r for r in upper if box(*clear_rect(plan, r, rules)).buffer(0.5).contains(g.arrival)]
+                inside = [r for r in upper if clear_poly(plan, r, rules).buffer(0.5).contains(g.arrival)]
                 if inside:
                     stair_links.append((room.name.lower(), inside[0].name.lower()))
                 else:

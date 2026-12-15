@@ -178,7 +178,7 @@ def test_viewer_html_is_self_contained(tmp_path):
     assert len(data["rooms"]) == 11 and data["parts"]
     assert len(re.search(r'id="three-src">(.*?)</script>', page, re.S).group(1)) > 500_000
     small = export_html(Plan.load(EXAMPLE), R, tmp_path / "s.html", inline_engine=False).read_text(encoding="utf-8")
-    assert len(small) < 200_000
+    assert len(small) < 250_000  # the model and textures only: the ~600 KB 3D engine is not inlined
 
 
 def test_3d_preview_png(tmp_path):

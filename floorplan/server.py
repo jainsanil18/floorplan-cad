@@ -37,11 +37,20 @@ Work in this order:
    then export_3d: html (interactive viewer, one file, works offline), glb (Blender, web, phones)
    or ifc (BIM: Revit, ArchiCAD, BIMvision). Heights come from the rules' model3d section.
 Doors swing into room_a unless swing_into says otherwise; position 0..1 places the door's centre along the shared wall.
+A room that isn't a rectangle (an L-shaped living-dining, a T-shaped hall): add_room its main rectangle, then
+extend_room the rest, edge to edge; no wall goes where its parts meet. Windows and outside doors on an added
+part's walls take part=<its number>.
+Doors and windows each have a style and may have their own size: a double or sliding door, a French door to a
+balcony, a high ventilator in a bathroom, a kitchen window with a higher sill (add_door / add_window style, height,
+sill; update_item changes them). The rules give the usual sizes.
 
 Furniture: add_furniture(room, kind, against='N') puts a piece with its back to that wall, facing into the room;
 position 0..1 slides it along the wall. Or give x, y: its centre in mm from the room's inside south-west corner.
 It shows in the plan, the DXF (layer A-FURN) and in 3D. validate warns when a piece blocks a doorway or
 sticks through a wall. update_furniture moves, turns (facing) or resizes it; remove_item deletes it.
+When a piece isn't in the built-in list (a pooja unit, a swing, a bar, a bunk bed), make it with
+add_furniture_kind: its size, and its 3D shape as boxes and cylinders; look at the picture it returns and
+make it again with the same name to fix it. Then add_furniture places it like any other kind.
 
 More than one storey:
 - add_storey for each floor above the ground floor, then add_room(..., storey=1) etc. Every storey uses
@@ -80,17 +89,32 @@ Starting from an existing 2D plan:
   wants to see or walk around the model.
 
 Rules, materials and the Studio:
-- The user's own rules live in one file (Floorplans/Studio/rules.yaml) merged over the defaults. set_rule
-  changes one rule by its dotted key (get_rules shows them all), e.g. set_rule('walls.exterior_mm', 200),
-  set_rule('room_types.bedroom.min_area_m2', 10), or a new room type: set_rule('room_types.pooja', {fill: [250, 220, 150]}).
-  reset_rule puts a key back to the default. Changes apply to every plan from then on; tell the user what changed.
+- The rules come in layers: the built-in defaults, a rules file from the library (Studio/rules.yaml is "Default"),
+  and, when a project is open, that project's own changes. set_rule changes one rule by its dotted key (get_rules
+  shows them all), e.g. set_rule('walls.exterior_mm', 200), set_rule('room_types.bedroom.min_area_m2', 10), or a
+  new room type: set_rule('room_types.pooja', {fill: [250, 220, 150]}).
+  With a project open, set_rule changes that project only (other projects keep their rules); pass
+  scope='rules_file' only when the user wants the shared rules file changed, for every project using it.
+  reset_rule undoes a change (a project's change goes back to its rules file's value).
+  save_rules_file(name) keeps a project's rules as a new named rules file in the library, for other projects.
+  Tell the user what changed and where (this project, or the rules file).
 - What the 3D model is made of: list_materials shows the library and which material each part uses
   (walls, floors, doors, glass, stairs, rails, slabs; floors can differ per room type). set_finish changes it.
-- add_material makes a new one: from an image file on the user's computer (image_path: a photo of tiles,
-  wood, stone...), or drawn from a pattern (wood, planks, tiles, bricks, marble, speckle, brushed, noise, solid)
-  in colours you choose, e.g. "grey herringbone-ish oak" -> planks in two greys. size_mm is how wide one
-  repeat is on the real surface (tiles pattern = 2 x 2 tiles, so 600 mm tiles -> size_mm 1200).
-  Images attached in the chat are not on the user's disk; ask for the file's path, or make a pattern.
+- add_material makes a new one, in one of three ways:
+  * a pattern (wood, planks, tiles, bricks, marble, speckle, brushed, noise, solid) in colours you choose;
+  * a drawing: design the texture yourself as shapes on one repeat (a square from 0 to 1, x right, y down):
+    rect {x,y,w,h}, circle {cx,cy,r}, ellipse {cx,cy,rx,ry}, polygon {points}, line {points}, each with fill,
+    stroke and width. Shapes crossing an edge wrap round, so it tiles. Use it for what the patterns can't do:
+    herringbone or chevron floors, hexagon or fish-scale tiles, Moroccan or Athangudi motifs, parquet, terrazzo
+    chips, wainscoting. add_material and update_material return a picture of 2 x 2 repeats: look at it and
+    fix the drawing with update_material until it looks right (preview_3d shows only each material's average colour);
+  * an image file on the user's computer (image_path: a photo of tiles, wood, stone...). Images attached in the
+    chat are not on the user's disk; ask for the file's path, or draw it.
+  size_mm is how wide one repeat is on the real surface (tiles pattern = 2 x 2 tiles, so 600 mm tiles ->
+  size_mm 1200; a drawing of 4 x 4 tiles of 300 mm -> 1200).
+- update_material changes a material (name, colours, size, shine, or a new pattern / drawing / image); every
+  part and project using it changes too. delete_material removes one of the user's materials (only when they ask);
+  whatever used it goes back to its default.
 - open_studio opens the Studio in the user's browser: a page where they can see and change the rules,
   pick and upload materials, and watch the 3D model change. Offer it when they want to browse or fiddle.
 """
@@ -124,8 +148,18 @@ def _j(d) -> str:
 
 @tool
 def get_rules() -> str:
-    """The rules in force (layers, colours, label format, room minimums, door widths, adjacency), as YAML."""
-    return S.rules_text()
+    """The rules in force (layers, colours, label format, room minimums, door widths, adjacency), as YAML. With a
+    project open, the first lines say which rules file it uses and what the project changes on top of it."""
+    from .paths import active_rules_name, project_dir, project_info
+    from .rules import _flat_keys, project_rule_changes
+
+    S.refresh_rules()
+    head = ""
+    if project_dir() is not None:
+        own = _flat_keys(project_rule_changes())
+        head = (f"# Project {project_info().get('name') or project_dir().name!r} uses the rules file {active_rules_name()!r}"
+                f"{'; its own changes: ' + ', '.join(own) if own else ', with no changes of its own'}.\n")
+    return head + S.rules_text()
 
 
 @tool
@@ -214,13 +248,15 @@ def view_file(path: str, three_d: bool = False) -> list:
 
 
 @tool
-def set_rule(key: str, value: Any) -> str:
-    """Change one rule in the user's rules file by dotted key, e.g. 'walls.exterior_mm' = 200,
-    'room_types.kitchen.min_area_m2' = 6, 'labels.format' = '{NAME}\n{AREA:.1f} m²'. New entries are allowed
-    under room_types and materials. Re-checks the open plan against the new rules."""
+def set_rule(key: str, value: Any, scope: Literal["project", "rules_file"] | None = None) -> str:
+    """Change one rule by dotted key, e.g. 'walls.exterior_mm' = 200, 'room_types.kitchen.min_area_m2' = 6,
+    'model3d.door_height_mm' = 2700, 'labels.format' = '{NAME}\n{AREA:.1f} m²'. New entries are allowed under
+    room_types and materials. With a project open the change is that project's own (the default, scope='project');
+    scope='rules_file' changes the shared rules file instead, for every project using it. With no project open it
+    goes to the rules file. Re-checks the open plan against the new rules."""
     from .rules import set_rule as _set
 
-    out = _set(key, value)
+    out = _set(key, value, scope=scope)
     S.refresh_rules()
     if S.plan.rooms:
         out["plan_check"] = {k: v for k, v in S.check().items() if k in ("ok", "error_count", "warning_count")}
@@ -228,11 +264,24 @@ def set_rule(key: str, value: Any) -> str:
 
 
 @tool
-def reset_rule(key: str) -> str:
-    """Put a rule (or a whole section, e.g. 'room_types.bedroom' or 'finishes') back to the built-in default."""
+def reset_rule(key: str, scope: Literal["project", "rules_file"] | None = None) -> str:
+    """Undo a change to a rule (or a whole section, e.g. 'room_types.bedroom' or 'finishes'). With a project open
+    it undoes the project's own change (back to its rules file's value); scope='rules_file' puts the rules file's
+    value back to the built-in default instead."""
     from .rules import reset_rule as _reset
 
-    out = _reset(key)
+    out = _reset(key, scope=scope)
+    S.refresh_rules()
+    return _j(out)
+
+
+@tool
+def save_rules_file(name: str) -> str:
+    """Keep the open project's rules (its rules file plus its own changes) as a new named rules file in the library,
+    and switch the project to it, so other projects can pick the same rules. Only with a project open."""
+    from .rules import save_project_rules_as
+
+    out = save_project_rules_as(name)
     S.refresh_rules()
     return _j(out)
 
@@ -260,25 +309,82 @@ def set_finish(part: Literal["walls", "floors", "doors", "glass", "stairs", "rai
     return _j(out)
 
 
+Pattern = Literal["solid", "noise", "wood", "planks", "tiles", "bricks", "marble", "speckle", "brushed"]
+
+
+def _restyle() -> None:
+    """The open project's 3D viewers (HTML files) follow a changed material."""
+    from .paths import project_dir
+
+    if project_dir() is not None:
+        from .projects import restyle_viewers
+
+        restyle_viewers(project_dir(), S.rules)
+
+
 @tool
-def add_material(name: str, pattern: Literal["solid", "noise", "wood", "planks", "tiles", "bricks", "marble", "speckle", "brushed"] | None = None,
-                 colors: list[str] | None = None, image_path: str | None = None, size_mm: float = 1000,
+def add_material(name: str, pattern: Pattern | None = None,
+                 colors: list[str] | None = None, image_path: str | None = None, drawing: dict | None = None, size_mm: float = 1000,
                  roughness: float = 0.8, metalness: float = 0.0, opacity: float = 1.0,
                  kind: Literal["any", "walls", "floors", "doors", "glass", "stairs", "rails"] = "any",
                  use_for: Literal["walls", "floors", "doors", "glass", "stairs", "rails", "slabs"] | None = None,
                  room_type: str | None = None) -> str:
-    """Add a material to the user's library. Either image_path (a texture photo on the user's computer) or
-    pattern + colors ('#rrggbb': main colour, then grout/grain/vein colour; speckle takes a third).
+    """Add a material to the user's library. One of: pattern + colors ('#rrggbb': main colour, then
+    grout/grain/vein colour; speckle takes a third); drawing (a texture you design: {"background": "#rrggbb",
+    "shapes": [{"type": "rect"|"circle"|"ellipse"|"polygon"|"line", ...}], "noise": 0..0.5}, on a 0..1 square,
+    x right, y down; rect x,y,w,h; circle cx,cy,r; ellipse cx,cy,rx,ry; polygon/line points [[x,y],...]; fill,
+    stroke, width); or image_path (a texture photo on the user's computer). Returns a picture of the texture.
     size_mm: real width of one repeat. roughness 0 = mirror-shiny, 1 = matt; opacity < 1 for glass.
     use_for (+ room_type for floors) puts it to use straight away."""
     from .studio import add_material as _add
 
     if image_path and not Path(image_path).exists():
         raise ValueError(f"no file at {image_path}")
-    mid = _add(name, pattern=None if image_path else pattern, colors=colors, image=image_path, size_mm=size_mm,
+    mid = _add(name, pattern=None if image_path or drawing else pattern, colors=colors, image=image_path, drawing=drawing, size_mm=size_mm,
                roughness=roughness, metalness=metalness, opacity=opacity, kind=kind, use_for=use_for, room_type=room_type)
     S.refresh_rules()
-    return _j({"added": mid, "used_for": use_for, "tip": "open_3d or preview_3d to see it"})
+    if use_for:
+        _restyle()
+    return _swatch(mid, {"added": mid, "used_for": use_for})
+
+
+def _swatch(mid: str, info: dict) -> list:
+    from . import materials as M
+
+    return [Image(path=str(M.swatch(S.rules, mid))), _j({**info, "picture": "2 x 2 repeats of the texture"})]
+
+
+@tool
+def update_material(material: str, name: str | None = None, pattern: Pattern | None = None,
+                    colors: list[str] | None = None, drawing: dict | None = None, image_path: str | None = None,
+                    size_mm: float | None = None, roughness: float | None = None, metalness: float | None = None,
+                    opacity: float | None = None,
+                    kind: Literal["any", "walls", "floors", "doors", "glass", "stairs", "rails"] | None = None) -> str:
+    """Change a material in the library (an id from list_materials); give only what changes. colors alone
+    recolours a pattern material; a new pattern, drawing or image_path replaces how its texture is made (a
+    drawing in the same form as add_material's). Everything that uses it changes too. A built-in material can be
+    changed as well; delete_material puts it back."""
+    from .studio import update_material as _update
+
+    if image_path and not Path(image_path).exists():
+        raise ValueError(f"no file at {image_path}")
+    out = _update(material, name=name, pattern=pattern, colors=colors, drawing=drawing, image=image_path,
+                  size_mm=size_mm, roughness=roughness, metalness=metalness, opacity=opacity, kind=kind)
+    S.refresh_rules()
+    _restyle()
+    return _swatch(material, out)
+
+
+@tool
+def delete_material(material: str) -> str:
+    """Delete one of the user's materials from the library (only when they ask). Parts that used it, in any project
+    or rules file, go back to their default. For a built-in material it undoes the user's changes to it instead."""
+    from .studio import delete_material as _delete
+
+    out = _delete(material)
+    S.refresh_rules()
+    _restyle()
+    return _j(out)
 
 
 @tool
@@ -316,6 +422,20 @@ def add_stair(room: str, direction: Literal["N", "S", "E", "W"], shape: Literal[
 
 
 @tool
+def extend_room(name: str, x: float, y: float, width: float, depth: float) -> str:
+    """Make a room L-, T- or U-shaped: add a rectangle (centreline mm, like add_room) that shares an edge with it.
+    No wall is drawn where the room's own parts meet; its area, floor and outline are the whole shape. Returns the
+    part's number (1, 2 ...) for windows and outside doors on that part's walls (add_window / add_door part=)."""
+    return _j(S.extend_room(name, x, y, width, depth))
+
+
+@tool
+def remove_room_part(name: str, part: int) -> str:
+    """Take a rectangle added with extend_room off a room (part 1, 2 ...). Its windows and outside doors go too."""
+    return _j(S.remove_room_part(name, part))
+
+
+@tool
 def update_room(name: str, new_name: str | None = None, type: str | None = None, x: float | None = None,
                 y: float | None = None, width: float | None = None, depth: float | None = None) -> str:
     """Move, resize, retype or rename a room. Only the fields given change."""
@@ -331,29 +451,45 @@ def remove_room(name: str) -> str:
 @tool
 def add_door(room_a: str, room_b: str, width: float | None = None, position: float = 0.5,
              kind: Literal["door", "opening"] = "door", side: Literal["N", "S", "E", "W"] | None = None,
-             swing_into: str | None = None, hinge: Literal["start", "end"] = "start") -> str:
+             swing_into: str | None = None, hinge: Literal["start", "end"] = "start",
+             style: Literal["single", "double", "sliding", "french"] = "single", height: float | None = None,
+             part: int = 0) -> str:
     """Add a door (leaf and swing) or an opening (gap, no leaf) in the wall two rooms share.
     room_b='outside' makes an exterior door and then side (of room_a) is required.
-    width defaults from the rules. position 0..1 = where the centre sits along the shared wall (from west or south)."""
-    return _j(S.add_door(room_a, room_b, width, position, kind, side, swing_into, hinge))
+    width defaults from the rules. position 0..1 = where the centre sits along the shared wall (from west or south).
+    style: single (one leaf), double (two leaves, e.g. a 1500 mm main door), sliding (two panels in the wall, no
+    swing: balconies, wardrobes, tight spots) or french (two glazed leaves, to a garden or balcony).
+    height: this door's own height in mm (default: the rules' model3d.door_height_mm).
+    part: for a door to outside from an L-shaped room, which of its rectangles the side belongs to (0 = the main one)."""
+    return _j(S.add_door(room_a, room_b, width, position, kind, side, swing_into, hinge, style, height, part))
 
 
 @tool
-def add_window(room: str, side: Literal["N", "S", "E", "W"], width: float | None = None, position: float = 0.5) -> str:
-    """Add a window on an outside wall of a room. position 0..1 along that side (from west or south)."""
-    return _j(S.add_window(room, side, width, position))
+def add_window(room: str, side: Literal["N", "S", "E", "W"], width: float | None = None, position: float = 0.5,
+               style: Literal["casement", "sliding", "fixed", "ventilator", "french"] = "casement",
+               height: float | None = None, sill: float | None = None, part: int = 0) -> str:
+    """Add a window on an outside wall of a room. position 0..1 along that side (from west or south).
+    style: casement (opening sashes), sliding, fixed (glass that doesn't open), ventilator (small and high, for a
+    bathroom or a stair: 450 mm tall, its top at the door heads, 600 mm wide by default) or french (glass down to the
+    floor, door height). height and sill (mm above the floor) give this window its own size, e.g. a kitchen
+    window over a counter: sill 1050; a high bedroom window: sill 1500, height 600. Unset: the style's usual size.
+    part: for an L-shaped room, which of its rectangles the side belongs to (0 = the main one, 1.. from extend_room)."""
+    return _j(S.add_window(room, side, width, position, style, height, sill, part))
 
 
 @tool
 def update_item(item_id: str, width: float | None = None, position: float | None = None, side: str | None = None,
                 kind: str | None = None, swing_into: str | None = None, hinge: str | None = None,
-                direction: str | None = None, shape: str | None = None, tread: float | None = None,
+                style: str | None = None, height: float | None = None, sill: float | None = None,
+                part: int | None = None, direction: str | None = None, shape: str | None = None, tread: float | None = None,
                 start: float | None = None, first_flight: int | None = None) -> str:
     """Change a door (D1 ...), window (W1 ...), stair (ST1 ...) or piece of furniture (F1 ...). Only the fields
-    given change. Stairs take width, side, direction, shape, tread, start and first_flight."""
+    given change. Doors take style (single, double, sliding, french) and height; windows take style (casement,
+    sliding, fixed, ventilator, french), height and sill (height 0 / sill -1: back to the usual).
+    Stairs take width, side, direction, shape, tread, start and first_flight."""
     return _j(S.update_item(item_id, width=width, position=position, side=side, kind=kind, swing_into=swing_into,
-                            hinge=hinge, direction=direction, shape=shape, tread=tread, start=start,
-                            first_flight=first_flight))
+                            hinge=hinge, style=style, height=height, sill=sill, part=part, direction=direction, shape=shape,
+                            tread=tread, start=start, first_flight=first_flight))
 
 
 @tool
@@ -362,7 +498,7 @@ def remove_item(item_id: str) -> str:
     return _j(S.remove_item(item_id))
 
 
-FurnitureKind = Literal[tuple(FU.KINDS)]  # type: ignore[valid-type]
+FurnitureKind = str  # a built-in kind (furniture.KINDS) or one of the user's own (furniture_kinds in the rules)
 Side = Literal["N", "S", "E", "W"]
 
 
@@ -375,7 +511,10 @@ def add_furniture(room: str, kind: FurnitureKind, against: Side | None = None, p
     against: the wall its back goes to (it then faces into the room); position 0..1 slides it along that wall
     (from west or south). Or x, y: its centre in mm from the room's inside south-west corner.
     facing: the way its front faces (a bed's foot, a sofa's seat, a WC's bowl).
-    width is along its front, depth front to back; both default to the kind's usual size."""
+    width is along its front, depth front to back; both default to the kind's usual size.
+    kind: one of bed, single_bed, sofa, armchair, coffee_table, dining_table, table, chair, desk, wardrobe, tv_unit,
+    storage, counter, fridge, washing_machine, wc, basin, shower, bathtub, plant, furniture, or one of the user's
+    own (add_furniture_kind makes one; list_furniture_kinds shows them all)."""
     return _j(S.add_furniture(room, kind, against, position, x, y, facing, width, depth, height, label))
 
 
@@ -387,6 +526,74 @@ def update_furniture(furniture_id: str, room: str | None = None, kind: Furniture
     """Move, turn, resize or re-kind a piece of furniture (F1 ...). Only the fields given change.
     Turning keeps a drawing's own lines (turned with it); a new width or depth swaps them for the usual symbol."""
     return _j(S.update_furniture(furniture_id, room, kind, against, position, x, y, facing, width, depth, height, label))
+
+
+@tool
+def list_furniture_kinds() -> str:
+    """Every kind of furniture: the built-in ones and the user's own (with their size, label and parts)."""
+    kinds = FU.all_kinds(S.rules)
+    return _j({k: {"label": v["label"], "size_mm": [v["w"], v["d"], v["h"]], "slot": v["slot"],
+                   **({"own": True, "parts": len(v.get("parts") or [])} if v.get("custom") else {})} for k, v in kinds.items()})
+
+
+def _piece_picture(kind: str) -> Path:
+    """A 3D picture of one piece of a kind, standing alone in a small room."""
+    from .model import Furniture, Plan, Room
+    from .model3d import build_model3d
+    from .paths import studio_dir
+    from .render3d import render_png
+
+    info = FU.kind_info(kind, S.rules)
+    w, d = info["w"], info["d"]
+    rules = {**S.rules, "model3d": {**S.rules["model3d"], "wall_height_mm": max(400.0, info["h"] * 0.25)}}
+    plan = Plan(name=info["label"], rooms=[Room("Room", "living", 0, 0, w + 1400, d + 1400)])
+    plan.furniture.append(Furniture("F1", "Room", kind, (w + 1400) / 2 - 115, (d + 1400) / 2 - 115, w, d, "S"))
+    f = studio_dir() / "cache" / f"piece-{kind}.png"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    return render_png(build_model3d(plan, rules), f, view="dollhouse", size=(700, 560), title=info["label"], labels=False)
+
+
+@tool
+def add_furniture_kind(name: str, width: float, depth: float, height: float, label: str | None = None,
+                       slot: Literal["furniture", "upholstery", "fixtures", "plants"] = "furniture",
+                       parts: list[dict] | None = None, lines: list[list[list[float]]] | None = None,
+                       scope: Literal["project", "rules_file"] | None = None) -> list:
+    """Make a new kind of furniture the built-in list lacks (a pooja unit, a swing, a bar counter, a bunk bed),
+    then add_furniture(room, kind=<its id>) places it. Sizes in mm: width along its front, depth front to back,
+    height. parts: its 3D shape as boxes and cylinders, in fractions of the piece: {"shape": "box"|"cylinder",
+    "u": from its left, "v": from its back (0) towards its front (1), "z": from the floor, "w", "d", "h": sizes,
+    "slot": optional material slot}; none = one solid block. lines: extra plan lines [[u, v], ...] (the outline and
+    each part's outline are drawn already). With a project open the kind belongs to that project (like set_rule);
+    scope='rules_file' shares it. Making one with an id that exists replaces it. Returns a 3D picture of it."""
+    from .rules import set_rule as _set
+
+    kid = __import__("re").sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    if not kid:
+        raise ValueError("give the kind a name, such as 'pooja unit'")
+    if kid in FU.KINDS:
+        raise ValueError(f"{kid!r} is a built-in kind; give yours another name")
+    entry = FU.check_kind({"label": label or name, "w": width, "d": depth, "h": height, "slot": slot,
+                           "parts": parts or [], "lines": lines or []})
+    out = _set(f"furniture_kinds.{kid}", entry, scope=scope)
+    S.refresh_rules()
+    return [Image(path=str(_piece_picture(kid))),
+            _j({"kind": kid, "label": entry["label"], "size_mm": [entry["w"], entry["d"], entry["h"]],
+                "parts": len(entry["parts"]), "saved_to": out["scope"],
+                "next": f"add_furniture(room, kind='{kid}', against=...)"})]
+
+
+@tool
+def remove_furniture_kind(kind: str, scope: Literal["project", "rules_file"] | None = None) -> str:
+    """Remove one of the user's own furniture kinds. Pieces of that kind already placed stay, as plain blocks."""
+    from .rules import reset_rule as _reset
+
+    if kind in FU.KINDS:
+        raise ValueError("built-in kinds can't be removed")
+    out = _reset(f"furniture_kinds.{kind}", scope=scope)
+    S.refresh_rules()
+    if not out.get("reset"):
+        raise ValueError(f"no kind {kind!r} of the user's here" + ("" if scope else "; try scope='rules_file'"))
+    return _j(out)
 
 
 @tool

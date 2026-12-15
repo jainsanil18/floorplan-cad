@@ -16,9 +16,10 @@ from shapely.geometry import LineString, box
 from shapely.ops import unary_union
 
 from . import materials as MAT
-from .geometry2d import door_swing, polys, wall_geometry
+from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
 from .model import (
-    Door, Plan, Window, clear_area_m2, clear_rect, elevation, room_type_rules, storey_count, storey_name, storey_plan, wall_height,
+    Door, Plan, Window, clear_area_m2, clear_rect, door_height, elevation, room_type_rules, storey_count, storey_name, storey_plan,
+    wall_height, window_span,
 )
 from .furniture import plan_solids
 from .stairs import openings_above, stair_geoms
@@ -148,12 +149,45 @@ def balustrade(rails, bars, posts, E: float, cut: float) -> trimesh.Trimesh | No
     return trimesh.util.concatenate(parts) if parts else None
 
 
+FRAME_MM = 50  # window frame bars, as seen from the room
+
+
+def sliding_panes(o, t: float) -> list[tuple[tuple, float]]:
+    """A sliding window's two panes: ((start point, end point), offset across the wall)."""
+    mid = (o.start + o.end) / 2
+    out = []
+    for (a, b), off in (((o.start, mid + 40), -t / 8), ((mid - 40, o.end), t / 8)):
+        if o.orient == "H":
+            out.append((((a, o.coord + off), (b, o.coord + off)), off))
+        else:
+            out.append((((o.coord + off, a), (o.coord + off, b)), off))
+    return out
+
+
+def window_frame(o, t: float, z0: float, z1: float) -> list:
+    """A frame bar under the glass, and a mullion between two sashes (a casement or French window wider than
+    900 mm, and every sliding window). Kept to these two so the 3D files stay small."""
+    w = o.end - o.start
+    th = min(t, 90.0)
+    bars = []
+
+    def bar(a0: float, a1: float, lo: float, hi: float):
+        if o.orient == "H":
+            foot = box(o.start + a0, o.coord - th / 2, o.start + a1, o.coord + th / 2)
+        else:
+            foot = box(o.coord - th / 2, o.start + a0, o.coord + th / 2, o.start + a1)
+        return prism(foot, lo, hi)
+
+    f = FRAME_MM
+    bars.append(bar(0, w, z0, z0 + f))
+    if o.item.style == "sliding" or (o.item.style in ("casement", "french") and w > 900):
+        bars.append(bar(w / 2 - f / 2, w / 2 + f / 2, z0, z1))
+    return [b for b in bars if b is not None]
+
+
 def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> Model3D:
     m3 = rules["model3d"]
     col = m3["colors"]
-    door_h = float(m3["door_height_mm"])
-    sill = float(m3["window_sill_mm"])
-    head = sill + float(rules["windows"]["height_mm"])
     ext = rules["walls"]["exterior_mm"]
     slab = float(m3["slab_mm"])
     cut = float(cut_height) if cut_height else math.inf
@@ -178,7 +212,7 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         geo = wall_geometry(sub, rules)
         holes = openings_above(plan, rules, s)
         void = unary_union(holes) if holes else None
-        foot = unary_union([box(r.x, r.y, r.x2, r.y2) for r in sub.rooms]).buffer(ext / 2, join_style="mitre")
+        foot = unary_union([r.poly() for r in sub.rooms]).buffer(ext / 2, join_style="mitre")
         add("slab", "slab", prism(foot.difference(void) if void is not None else foot, E - slab, min(E, cut)), col["slab"])
         storeys.append({"index": s, "name": storey_name(plan, s), "elevation": E, "wall_height": H, "cut": geo.cut, "solid": geo.solid})
         if cut <= E:
@@ -189,11 +223,12 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         wall_meshes = [prism(geo.cut, E, E + top)]
         for o in geo.openings:
             gap = geo.opening_box(o, extra=2)
-            if isinstance(o.item, Window):
+            if isinstance(o.item, Window):  # each window its own sill and head
+                sill, head = window_span(o.item, rules)
                 wall_meshes.append(prism(gap, E, E + min(sill, top)))
                 wall_meshes.append(prism(gap, E + min(head, top), E + top))
             else:
-                wall_meshes.append(prism(gap, E + min(door_h, top), E + top))
+                wall_meshes.append(prism(gap, E + min(door_height(o.item, rules), top), E + top))
         wall_meshes = [m for m in wall_meshes if m is not None]
         if wall_meshes:
             walls = trimesh.util.concatenate(wall_meshes)
@@ -205,7 +240,7 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         # --- floors
         for r in sub.rooms:
             fill = room_type_rules(rules, r.type).get("fill", [230, 230, 230])
-            area = box(r.x, r.y, r.x2, r.y2).difference(geo.solid)
+            area = r.poly().difference(geo.solid)
             if void is not None:
                 area = area.difference(void)
             add(f"floor: {r.name}", "floor", prism(area, E, E + FLOOR_MM), fill, r.name, r.type)
@@ -215,14 +250,35 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
 
         # --- door leaves (open at 90°, like the plan symbol) and glass
         for o in geo.openings:
+            t = geo.thickness[o.id]
             if isinstance(o.item, Door) and o.item.kind == "door":
-                P, Q, _ = door_swing(sub, o, geo.thickness[o.id])
-                leaf = LineString([P, Q]).buffer(LEAF_MM / 2, cap_style="flat")
-                add(f"door {o.id}", "door", prism(leaf, E + FLOOR_MM, E + min(door_h, top)), col["door"])
+                dh = E + min(door_height(o.item, rules), top)
+                if o.item.style == "sliding":  # two panels in the wall, one slid open behind the other
+                    for a, b in sliding_panels(o, t):
+                        add(f"door {o.id}", "door", prism(LineString([a, b]).buffer(LEAF_MM / 2, cap_style="flat"), E + FLOOR_MM, dh), col["door"])
+                    continue
+                for P, Q, _ in door_leaves(sub, o, t):  # open at 90°, like the plan symbol
+                    leaf = LineString([P, Q]).buffer(LEAF_MM / 2, cap_style="flat")
+                    if o.item.style == "french":  # glazed leaves: glass between a bottom and a top rail
+                        add(f"door {o.id}", "glass", prism(leaf, E + FLOOR_MM + 150, dh - 90), col["glass"])
+                        add(f"door {o.id} rails", "door", prism(leaf, E + FLOOR_MM, E + FLOOR_MM + 150), col["door"])
+                        add(f"door {o.id} rails", "door", prism(leaf, dh - 90, dh), col["door"])
+                    else:
+                        add(f"door {o.id}", "door", prism(leaf, E + FLOOR_MM, dh), col["door"])
             elif isinstance(o.item, Window):
+                sill, head = window_span(o.item, rules)
+                z0, z1 = E + max(sill, FLOOR_MM), E + min(head, top)
+                if z1 <= z0:
+                    continue
                 a, b = ((o.start, o.coord), (o.end, o.coord)) if o.orient == "H" else ((o.coord, o.start), (o.coord, o.end))
-                pane = LineString([a, b]).buffer(GLASS_MM / 2, cap_style="flat")
-                add(f"window {o.id}", "glass", prism(pane, E + sill, E + min(head, top)), col["glass"])
+                if o.item.style == "sliding":  # two panes side by side, one in front of the other
+                    for (p0, p1), _ in sliding_panes(o, t):
+                        add(f"window {o.id}", "glass", prism(LineString([p0, p1]).buffer(GLASS_MM / 2, cap_style="flat"), z0, z1), col["glass"])
+                else:
+                    add(f"window {o.id}", "glass", prism(LineString([a, b]).buffer(GLASS_MM / 2, cap_style="flat"), z0, z1), col["glass"])
+                bars = window_frame(o, t, z0, z1)
+                if bars:  # one part per window frame, to keep the files small
+                    add(f"window {o.id} frame", "frame", trimesh.util.concatenate(bars), col.get("rail", [70, 70, 70]))
 
         # --- furniture and fixtures, standing on the floor finish; cut like the walls
         for f in sub.furniture:

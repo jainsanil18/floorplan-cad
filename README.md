@@ -20,7 +20,12 @@ Claude ──MCP tool calls──▶ floorplan-mcp
 
 * **Rooms** are rectangles on wall centrelines (mm, origin bottom-left, x east, y north).
   Walls are never drawn by hand. A shared edge becomes an interior wall and an outside edge
-  becomes an exterior wall, each with the thickness from the rules.
+  becomes an exterior wall, each with the thickness from the rules. An L-, T- or U-shaped room is
+  its main rectangle plus more added with `extend_room`; no wall goes where its own parts meet, and
+  its area, floor and outline are the whole shape.
+* **Doors** are single, double, sliding or French (glazed); **windows** are casement, sliding, fixed,
+  ventilator (a small high window) or French (down to the floor). Each can have its own height, and a
+  window its own sill, instead of the rules' usual sizes.
 * **Style rules** (layers, colours, lineweights, label text, fonts, dimension style) are
   applied automatically.
 * **Design rules** (minimum areas and widths, window-to-floor ratio, door widths, jamb clearance,
@@ -31,10 +36,12 @@ Claude ──MCP tool calls──▶ floorplan-mcp
 ## Tools Claude gets
 
 `get_rules` · `new_plan` · `open_plan` · `import_dxf` · `save_plan` · `get_plan` · `add_storey` · `add_room` · `add_stair` ·
-`update_room` · `remove_room` · `add_door` · `add_window` · `add_furniture` · `update_furniture` · `update_item` ·
+`update_room` · `extend_room` · `remove_room_part` · `remove_room` · `add_door` · `add_window` · `add_furniture` ·
+`update_furniture` · `list_furniture_kinds` · `add_furniture_kind` · `remove_furniture_kind` · `update_item` ·
 `remove_item` · `validate` · `preview` ·
 `export` · `preview_3d` · `export_3d` · `open_3d` · `open_studio` · `list_files` · `view_file` · `set_rule` ·
-`reset_rule` · `list_materials` · `set_finish` · `add_material`
+`reset_rule` · `save_rules_file` · `list_materials` · `set_finish` · `add_material` · `update_material` ·
+`delete_material`
 
 `list_files` and `view_file` let Claude go through your plans folder the way the app does: "what did we
 make yesterday?", "show me that DXF", "how many walls are in the IFC?". `view_file` answers with a
@@ -123,6 +130,11 @@ bathtub, plant. Each has a usual size and height; `width`, `depth` and `height` 
   out through a wall. These are warnings, so they never stop an export.
 
 `update_furniture` moves, turns or resizes a piece; turning keeps an imported piece's own lines.
+
+**Your own kinds:** ask Claude for a piece the list lacks ("a pooja unit", "a jhoola", "a bar counter")
+and it designs one with `add_furniture_kind`: a size, plus boxes and cylinders for its 3D shape and lines
+for its plan symbol. It looks at a picture of the piece before placing it. The kind is saved in the
+rules (the project's own, or a rules file to share it), so `add_furniture` can place it in any room.
 `remove_item` deletes it, and renaming or removing a room takes its furniture along.
 
 ## Storeys and stairs
@@ -231,8 +243,10 @@ app remembers how you left it.
     stairs, railings, slab edges, furniture. Floors can differ by room, for example oak planks
     everywhere but anti-skid tiles in bathrooms. The choices belong to this project only, and the 3D
     view beside them changes straight away.
-  * **Rules:** which rules file the project uses, and its main sizes. **Edit** opens that file in the
-    library.
+  * **Rules:** which rules file the project uses, and every rule in the same forms as the library.
+    A change made here belongs to this project only and is marked; ↺ puts one back, **Undo them all**
+    puts them all back, and **Save as a rules file…** turns them into a new rules file that other
+    projects can use.
 
   Each file has its own page:
   * a **plan**: the drawing as AutoCAD will show it, the live 3D model, rooms with areas, and the rule
@@ -255,7 +269,9 @@ The **library** (left, under Library) is shared by every project:
   and more. Each is drawn by code, so they tile seamlessly and cost nothing to ship. **Add your own:**
   upload a photo of a texture, such as a tile sample or a wood board, or make one from a pattern (wood,
   planks, tiles, bricks, marble, speckle, brushed metal, noise, solid) in your own colours. Say how big
-  one repeat is in real life, and the 3D model shows it at that size.
+  one repeat is in real life, and the 3D model shows it at that size. Claude can also draw one from
+  shapes (herringbone, hexagon tiles, Athangudi-style patterns, terrazzo), change any material, or
+  delete one of yours.
 * **Rules files:** **Default**, plus any you make (**New**, **Copy**, **Rename**, **Delete**), such as
   one per client or per building code. Each project picks one; editing a rules file changes every project
   that uses it. Every rule is a form: walls, heights, doors and windows, stairs, labels, drawing, CAD
@@ -274,8 +290,9 @@ The library is saved in `Floorplans/Studio`: `materials.yaml`, `rules.yaml` (Def
 (the others), `textures/` (uploaded images) and `settings.json` (units, the last project). Claude reads
 the same files, so whatever you set in the app, Claude follows on its next step. Claude can also do all
 of this for you: "use white marble for the floors and grey anti-skid tiles in the bathrooms", "make a
-herringbone-ish grey oak floor", "use the tile photo at C:\Users\me\Pictures\tile.jpg for the kitchen",
-or "bedrooms must be at least 11 m²".
+herringbone grey oak floor", "use the tile photo at C:\Users\me\Pictures\tile.jpg for the kitchen",
+or "bedrooms must be at least 11 m²". With a project open, a rule Claude changes belongs to that
+project only, unless you ask for the rules file to change.
 
 Textures appear in the interactive 3D viewer (`.html`) and in GLB files. The PNG previews use each
 material's average colour. IFC keeps plain colours.
@@ -290,7 +307,8 @@ layer names, label format (sq ft), bedroom fill and minimum area, and adds a for
 
 Point the engine at it with `FLOORPLAN_RULES=path/to/rules.yaml`, or pass `rules_file` to `new_plan`.
 The order is: built-in defaults, then the library's materials, then the project's rules file
-(`Floorplans/Studio/rules.yaml` for Default), then the project's own materials, then a plan's own rules file.
+(`Floorplans/Studio/rules.yaml` for Default), then the project's own rule changes and materials, then a
+plan's own rules file.
 
 The default room minimums are placeholders loosely based on India's NBC 2016. Check them
 against the code that applies to your site.
@@ -451,14 +469,15 @@ uv run floorplan rules            # print the rules in force
 
 ## Limits of this first version
 
-* Rooms are rectangles only; an L-shaped room is two rooms joined by an `opening`.
+* Rooms are made of rectangles: L, T and U shapes work, but not angled or curved walls.
 * Stairs are rectangular-stepped U, L or straight with flat treads: no winders, spirals, nosings or
   stringers, and the step solids run down to the floor (no open risers). A stair fills its room
   from one end; it can't sit in a corner of a bigger room.
 * Every storey must sit within the same grid; there are no roofs, parapets or split levels.
-* Furniture is rectangular blocks and simple shapes, not detailed models; an imported piece with
+* Furniture is rectangular blocks, cylinders and simple shapes, not detailed models; an imported piece with
   an irregular outline (an L-shaped sofa) is one solid of that outline at the kind's height.
-* 3D doors are shown open at 90° (like the plan symbol); there are no frames or sills.
+* 3D doors are shown open at 90° (like the plan symbol), sliding doors closed. Windows have a sill bar
+  and a mullion, not a full frame. Door frames and window sills aren't modelled.
 * Dimensions are centreline grid chains on the south and west sides only.
 * Labels in very small rooms can overlap a door swing.
 * The IFC passes ifcopenshell's schema validation and its geometry builds, but has not been opened

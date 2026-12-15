@@ -588,16 +588,17 @@ $('center').addEventListener('change', e => {
   if (e.target.id === 'projrules') act('/api/project/rules', {id: S.project.id, rules: e.target.value}, `${S.project.name} now uses the rules file ${e.target.value}`, {reload: true}).catch(() => {});
 });
 
-// rules: which rules file this project uses, and its main numbers (a page in the view)
+// rules: which rules file this project uses, and the project's own changes on top of it (a page in the view)
 function projectRulesPage() {
-  const R = S.project_rules, bed = R.room_types?.bedroom || {};
-  const rows = [['Outer walls', len(R.walls?.exterior_mm, true)], ['Inner walls', len(R.walls?.interior_mm, true)], ['Wall height', len(R.model3d?.wall_height_mm)],
-    ['Door height', len(R.model3d?.door_height_mm)], ['Entrance door', len(R.doors?.entrance_width_mm, true)], ['Bedroom, at least', area(bed.min_area_m2)], ['Stair riser, at most', len(R.stairs?.max_riser_mm, true)]];
-  return `<h2>Rules</h2><p class="hint">The rules ${esc(S.project.name)} is drawn and checked against.</p>
-    <div style="max-width:520px;display:grid;gap:14px">
-    <label class="f"><span>Rules file</span><select id="projrules">${S.rules_files.map(r => `<option ${r.name === S.project.rules ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select><small>Rules files live in the library. Changing one changes every project that uses it.</small></label>
-    <div>${rows.map(([a, b]) => `<div class="kv"><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}</div>
-    <p style="margin:0"><button id="editrules">Edit ${esc(S.project.rules)} in the library</button></p></div>`;
+  const P = S.project, own = S.project_changed.length;
+  RE = {rules: S.project_rules, base: S.project_base, changed: S.project_changed, file: null, label: P.name, backTo: `${P.rules}'s value`};
+  let h = `<h2>Rules</h2><p class="hint">${esc(P.name)} is drawn and checked against a rules file from the library, with its own changes on top. Changes made here, or by Claude in this project's chat, apply to ${esc(P.name)} only.</p>
+    <div style="max-width:560px;display:grid;gap:14px">
+    <label class="f"><span>Rules file</span><select id="projrules">${S.rules_files.map(r => `<option ${r.name === P.rules ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select><small>Editing a rules file in the library changes every project that uses it.</small></label>
+    <div class="kv"><span>${own ? `<b>${own} change${own > 1 ? 's' : ''} of its own</b>` : 'No changes of its own yet'}</span><span>${own ? '<button id="prsave">Save as a rules file…</button> <button id="prclear">Undo them all</button>' : ''}</span></div>
+    <p style="margin:0"><button id="editrules">Edit ${esc(P.rules)} in the library</button></p></div>
+    <p class="hint" style="margin-top:22px">A dot marks what ${esc(P.name)} changes; ↺ puts it back to ${esc(P.rules)}.</p>`;
+  return h + ruleGroups();
 }
 $('center').addEventListener('click', e => {
   if (e.target.id === 'editrules') act('/api/rulesfile/edit', {name: S.project.rules}, '').then(() => go('rules')).catch(() => {});
@@ -750,14 +751,27 @@ const GROUPS = [
   ['CAD layers', ['layers']], ['Plain 3D colours', ['model3d.colors']],
 ];
 const get = (o, k) => k.split('.').reduce((a, p) => a == null ? a : a[p], o);
+// the rules the editor shows: a rules file from the library (file: its name) or the open project (file: null)
+let RE = null;
+const onRules = () => page === 'rules' || (page === 'project' && mtab === 'rules' && !!S?.project);
+function ruleGroups() {
+  let h = '';
+  for (const [name, keys] of GROUPS) {
+    h += `<h3>${esc(name)}</h3>`;
+    if (keys === null) h += roomTable();
+    else if (keys === 'adjacency') h += adjacency();
+    else h += keys.flatMap(leaves).map(field).join('');
+  }
+  return h;
+}
 function leaves(prefix) {
-  const v = get(S.rules, prefix);
+  const v = get(RE.rules, prefix);
   if (v !== null && typeof v === 'object' && !Array.isArray(v)) return Object.keys(v).flatMap(k => leaves(`${prefix}.${k}`));
   return [prefix];
 }
 const isColor = (k, v) => Array.isArray(v) && (v.length === 3 || v.length === 4) && v.every(x => Number.isInteger(x) && x >= 0 && x <= 255) && /colou?r|fill|colors\./.test(k);
 function field(k) {
-  const v = get(S.rules, k), d = get(S.defaults, k), changed = S.changed.some(c => c === k || k.startsWith(c + '.'));
+  const v = get(RE.rules, k), d = get(RE.base, k), changed = RE.changed.some(c => c === k || k.startsWith(c + '.'));
   let input;
   if (typeof v === 'boolean' || typeof d === 'boolean') input = `<input type="checkbox" data-k="${k}" data-t="bool" ${v ? 'checked' : ''}>`;
   else if (isColor(k, v)) input = `<input type="color" data-k="${k}" data-t="color" data-a="${v[3] ?? ''}" value="${hex(v)}">`;
@@ -770,16 +784,16 @@ function field(k) {
   const unitHint = isLenKey(k) ? (U() === 'ft' ? 'ft-in' : 'mm') : isAreaKey(k) ? (U() === 'ft' ? 'sq ft' : 'm²') : '';
   const hint = [HINTS[k], unitHint].filter(Boolean).join(', ');
   const dflt = isLenKey(k) && typeof d === 'number' ? len(d, true) : JSON.stringify(d);
-  return `<div class="rule ${changed ? 'changed' : ''}"><label for="r-${k}">${esc(LABELS[k] || title(k.split('.').length > 2 ? name : k.split('.').pop()))}${hint ? `<small>${esc(hint)}</small>` : ''}</label>${input.replace('<input', `<input id="r-${k}"`)}${changed ? `<button class="reset" data-reset="${k}" title="Back to the default (${esc(dflt)})" aria-label="Reset ${esc(k)}">↺</button>` : '<span></span>'}</div>`;
+  return `<div class="rule ${changed ? 'changed' : ''}"><label for="r-${k}">${esc(LABELS[k] || title(k.split('.').length > 2 ? name : k.split('.').pop()))}${hint ? `<small>${esc(hint)}</small>` : ''}</label>${input.replace('<input', `<input id="r-${k}"`)}${changed ? `<button class="reset" data-reset="${k}" title="Back to ${esc(RE.backTo)} (${esc(dflt)})" aria-label="Reset ${esc(k)}">↺</button>` : '<span></span>'}</div>`;
 }
 const RT_COLS = [['fill', 'Colour'], ['min_area_m2', 'Min area'], ['min_width_mm', 'Min width'], ['max_aspect', 'Max L/W'], ['window_ratio', 'Window ratio'], ['door_default_mm', 'Door'], ['door_min_mm', 'Door min'], ['exterior_wall_mm', 'Outer wall']];
 function roomTable() {
-  const rt = S.rules.room_types, def = rt.default;
+  const rt = RE.rules.room_types, def = rt.default;
   let h = `<p class="hint">Grey values come from <i>default</i>. Areas (${U() === 'ft' ? 'sq ft' : 'm²'}) and widths are clear (carpet) sizes.</p><div class="tablewrap"><table><thead><tr><th>Type</th>${RT_COLS.map(c => `<th>${c[1]}</th>`).join('')}</tr></thead><tbody>`;
   for (const t of Object.keys(rt)) {
     h += `<tr><th scope="row">${esc(title(t))}</th>`;
     for (const [c] of RT_COLS) {
-      const k = `room_types.${t}.${c}`, own = rt[t][c], v = own ?? def[c], ch = S.changed.includes(k) || S.changed.includes(`room_types.${t}`);
+      const k = `room_types.${t}.${c}`, own = rt[t][c], v = own ?? def[c], ch = RE.changed.includes(k) || RE.changed.includes(`room_types.${t}`);
       const cls = own === undefined ? 'inherit' : '';
       const inp = c === 'fill' ? `<input type="color" data-k="${k}" data-t="color" value="${hex(v || [230, 230, 230])}" aria-label="${esc(t)} colour">`
         : isLenKey(c) ? `<input type="text" data-k="${k}" data-t="len" value="${esc(lenInput(v))}" class="len ${cls}" aria-label="${esc(t)} ${c}">`
@@ -793,17 +807,18 @@ function roomTable() {
   return h;
 }
 function adjacency() {
-  const a = S.rules.adjacency, types = Object.keys(S.rules.room_types).filter(t => t !== 'default');
+  const a = RE.rules.adjacency, types = Object.keys(RE.rules.room_types).filter(t => t !== 'default');
   let h = `<p class="hint">No door may join these pairs of rooms:</p><div class="pairs">`;
   a.no_door_between.forEach((p, i) => { h += `<span class="pair">${esc(title(p[0]))} ↔ ${esc(title(p[1]))}<button data-unpair="${i}" aria-label="Allow ${esc(p[0])} to ${esc(p[1])}">×</button></span>`; });
   const opts = types.map(t => `<option value="${esc(t)}">${esc(title(t))}</option>`).join('');
   h += `</div><div class="cols"><select id="pa">${opts}</select>↔<select id="pb">${opts}</select><button id="pair">Forbid</button></div>`;
   h += `<p class="hint" style="margin-top:14px">The main entrance should open from:</p><div class="toggles">${types.map(t => `<button data-entr="${esc(t)}" aria-pressed="${a.entrance_from.includes(t)}">${esc(title(t))}</button>`).join('')}</div>`;
-  if (S.changed.some(c => c.startsWith('adjacency'))) h += `<p><button data-reset="adjacency">↺ Back to the default connections</button></p>`;
+  if (RE.changed.some(c => c.startsWith('adjacency'))) h += `<p><button data-reset="adjacency">↺ Back to ${esc(RE.backTo.replace(/'s value$/, "'s"))} connections</button></p>`;
   return h;
 }
 function rulesPage() {
   const ed = S.editing_rules;
+  RE = {rules: S.rules, base: S.defaults, changed: S.changed, file: ed, label: ed, backTo: 'the default'};
   let h = `<div class="bar"><h2>Rules files</h2><button id="rfnew"><svg class="i" style="vertical-align:-4px"><use href="#i-plus"/></svg> New rules file</button></div>
   <p class="hint">Each project picks one. Editing a rules file changes every project that uses it.</p><div style="max-width:720px">`;
   for (const r of S.rules_files) {
@@ -813,13 +828,7 @@ function rulesPage() {
   }
   h += `</div><h3 style="margin-top:28px">${esc(ed)}</h3><p class="hint">Saved to <code>${esc(S.files.rules)}</code>. A dot marks what this file changes from the built-in rules; ↺ puts it back.</p>
   <div class="ruleio"><a href="/api/rules/download?name=${encodeURIComponent(ed)}" download>Download</a><button id="rulesload">Load from a file…</button><input type="file" id="rulesfile" accept=".yaml,.yml,text/yaml" hidden></div>`;
-  for (const [name, keys] of GROUPS) {
-    h += `<h3>${esc(name)}</h3>`;
-    if (keys === null) h += roomTable();
-    else if (keys === 'adjacency') h += adjacency();
-    else h += keys.flatMap(leaves).map(field).join('');
-  }
-  return h;
+  return h + ruleGroups();
 }
 function valueOf(el) {
   const t = el.dataset.t;
@@ -832,20 +841,30 @@ function valueOf(el) {
   return el.value;
 }
 function keepScroll(p) { const pg = $('page'), y = pg.scrollTop; return p.then(() => { renderPage(); pg.scrollTop = y; }).catch(() => { pg.scrollTop = y; }); }
-const ruleAct = (path, body, msg) => keepScroll(act(path, {...body, rules_file: S.editing_rules}, msg));
+const ruleAct = (path, body, msg) => keepScroll(act(path, RE.file ? {...body, rules_file: RE.file} : {...body, scope: 'project'}, msg));
 $('page').addEventListener('change', async e => {
-  if (page !== 'rules') return;
+  if (!onRules()) return;
   if (e.target.id === 'rulesfile' && e.target.files[0]) {
     const text = await e.target.files[0].text();
     return keepScroll(act('/api/rules/load', {text}, `Loaded ${e.target.files[0].name} into ${S.editing_rules}`));
   }
   const el = e.target.closest('[data-k]'); if (!el) return;
   let v; try { v = valueOf(el); } catch (x) { return say(x.message, 'bad'); }
-  ruleAct('/api/rule', {key: el.dataset.k, value: v}, `${S.editing_rules}: saved ${el.dataset.k}`);
+  ruleAct('/api/rule', {key: el.dataset.k, value: v}, `${RE.label}: saved ${el.dataset.k}`);
 });
 $('page').addEventListener('click', async e => {
-  if (page !== 'rules') return;
+  if (!onRules()) return;
   const t = e.target.closest('button'); if (!t) return;
+  if (t.id === 'prsave') {
+    const name = prompt(`Name for the new rules file: ${S.project.rules} with ${S.project.name}'s own changes. ${S.project.name} will use it.`, `${S.project.name} rules`);
+    if (name) keepScroll(act('/api/project/rules/save', {name}, `Made the rules file ${name}; ${S.project.name} uses it now`, {reload: true}));
+    return;
+  }
+  if (t.id === 'prclear') {
+    if (confirm(`Undo ${S.project.name}'s ${S.project_changed.length} own rule change${S.project_changed.length > 1 ? 's' : ''}? It follows ${S.project.rules} again.`))
+      keepScroll(act('/api/project/rules/clear', {}, `${S.project.name} follows ${S.project.rules} again`, {reload: true}));
+    return;
+  }
   if (t.id === 'rulesload') return $('rulesfile').click();
   if (t.id === 'rfnew' || t.dataset.rfcopy) {
     const from = t.dataset.rfcopy || null;
@@ -865,8 +884,8 @@ $('page').addEventListener('click', async e => {
       keepScroll(act('/api/rulesfile/delete', {name: r.name}, `Deleted ${r.name}`));
     return;
   }
-  const a = S.rules.adjacency;
-  if (t.dataset.reset) return ruleAct('/api/rule/reset', {key: t.dataset.reset}, `${t.dataset.reset} is back to the default`);
+  const a = RE.rules.adjacency;
+  if (t.dataset.reset) return ruleAct('/api/rule/reset', {key: t.dataset.reset}, `${t.dataset.reset} is back to ${RE.backTo}`);
   if (t.dataset.unpair) return ruleAct('/api/rule', {key: 'adjacency.no_door_between', value: a.no_door_between.filter((_, i) => i !== +t.dataset.unpair)}, 'Connection allowed');
   if (t.id === 'pair') {
     const p = [$('pa').value, $('pb').value];
@@ -878,7 +897,7 @@ $('page').addEventListener('click', async e => {
   if (t.id === 'rtadd') {
     const n = $('rtname').value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     if (!n) return say('Type a name for the room type.', 'bad');
-    if (S.rules.room_types[n]) return say('That room type exists already.', 'bad');
+    if (RE.rules.room_types[n]) return say('That room type exists already.', 'bad');
     return ruleAct('/api/rule', {key: `room_types.${n}`, value: {fill: [225, 220, 210]}}, `Added room type ${n}. Claude can use it now.`);
   }
 });

@@ -3,8 +3,9 @@ computer only.
 
 On the left, projects (one folder each, made from a DXF drawing, a 3D viewer or nothing) and the library shared by
 every project: materials, and named rules files. A project's files are listed beside the file being looked at, and
-the Claude panel on the right works on the open project. A project picks a rules file and keeps its own material
-choices; Claude's set_rule / set_finish / add_material tools write the same files, so Claude and the app agree.
+the Claude panel on the right works on the open project. A project picks a rules file and keeps its own changes on
+top of it (rules and material choices); Claude's set_rule / set_finish / add_material tools write the same files, so
+Claude and the app agree.
 """
 
 from __future__ import annotations
@@ -31,8 +32,8 @@ from ..paths import (
     set_project, settings, studio_dir, units, user_rules_file, workdir,
 )
 from ..rules import (
-    _merge, defaults, delete_rules_file, load_rules, new_rules_file, rename_rules_file, reset_rule, rules_names,
-    rules_overrides, save_user_overrides, set_rule,
+    _merge, clear_project_rules, defaults, delete_rules_file, load_rules, new_rules_file, project_rule_changes,
+    rename_rules_file, reset_rule, rules_names, rules_overrides, save_project_rules_as, save_user_overrides, set_rule,
 )
 
 HERE = Path(__file__).parent
@@ -83,16 +84,98 @@ def set_finish(slot: str, material: str | None, room_type: str | None = None) ->
     return set_rule(f"finishes.{slot}", material)
 
 
-def add_material(name: str, *, pattern: str | None = None, colors: list | None = None, image=None, size_mm: float = 1000,
-                 roughness: float = 0.8, metalness: float = 0.0, opacity: float = 1.0, kind: str = "any",
+def add_material(name: str, *, pattern: str | None = None, colors: list | None = None, image=None, drawing: dict | None = None,
+                 size_mm: float = 1000, roughness: float = 0.8, metalness: float = 0.0, opacity: float = 1.0, kind: str = "any",
                  use_for: str | None = None, room_type: str | None = None) -> str:
     """Add a material to the library (and optionally use it straight away). Returns its id."""
-    mid, entry = MAT.new_material(name, pattern=pattern, colors=colors, image=image, size_mm=size_mm, roughness=roughness,
-                                  metalness=metalness, opacity=opacity, kind=kind, existing=MAT.library(load_rules()))
+    mid, entry = MAT.new_material(name, pattern=pattern, colors=colors, image=image, drawing=drawing, size_mm=size_mm,
+                                  roughness=roughness, metalness=metalness, opacity=opacity, kind=kind,
+                                  existing=MAT.library(load_rules()))
     set_rule(f"materials.{mid}", entry)
     if use_for:
         set_finish(use_for, mid, room_type)
     return mid
+
+
+def _own_texture(name: str | None) -> Path | None:
+    """A texture file in the Studio's own folder (not a bundled one)."""
+    if not name or Path(name).is_absolute():
+        return None
+    f = studio_dir() / "textures" / name
+    return f if f.exists() else None
+
+
+def update_material(mid: str, **changes) -> dict:
+    """Change a material in the library: its name, size, shine, see-through, what it suits, its colours, or how its
+    texture is made (a new pattern, drawing or image). A built-in material keeps its id; the change is saved in the
+    library over it (delete_material puts it back). Returns {id, changed, material}."""
+    rules = load_rules()
+    old = dict(MAT.material(rules, mid))  # raises if unknown
+    changes = {k: v for k, v in changes.items() if v is not None}
+    if not changes:
+        raise ValueError("say what to change: name, pattern, colors, drawing, image, size_mm, roughness, metalness, opacity or kind")
+    new = MAT.changed_material(old, mid, **changes)
+    builtin = mid in (defaults().get("materials") or {})
+    if not builtin:
+        new = {k: v for k, v in new.items() if v is not None}
+    set_rule(f"materials.{mid}", new)
+    gone = _own_texture(old.get("texture"))
+    if gone is not None and old.get("texture") != new.get("texture"):
+        gone.unlink()  # its old image, replaced
+    return {"id": mid, "changed": sorted(changes), "material": MAT.describe(load_rules())["materials"][mid]}
+
+
+def delete_material(mid: str) -> dict:
+    """Take a material out of the library. Whatever used it (in any rules file or project) goes back to the layer
+    below. A built-in material can't be deleted, but a change made to it is undone. Returns what was done."""
+    from ..rules import materials_overrides
+
+    builtin = mid in (defaults().get("materials") or {})
+    entry = (materials_overrides().get("materials") or {}).get(mid)
+    if builtin:
+        if entry is None:
+            raise ValueError("built-in materials cannot be deleted")
+        reset_rule(f"materials.{mid}")
+        gone = _own_texture(entry.get("texture"))
+        if gone is not None and gone.name != (defaults()["materials"][mid].get("texture")):
+            gone.unlink()
+        return {"id": mid, "deleted": False, "restored": "the built-in version"}
+    if entry is None:
+        raise KeyError(f"no material {mid!r} of yours")
+    reset_rule(f"materials.{mid}")
+    used_by: list[str] = []
+
+    def unuse(fin: dict, reset, where: str) -> None:  # anything that used it goes back to the layer below
+        for slot, v in list(fin.items()):
+            if v == mid:
+                reset(f"finishes.{slot}")
+                used_by.append(where)
+            elif isinstance(v, dict):
+                for rt, x in v.items():
+                    if x == mid:
+                        reset(f"finishes.{slot}.{rt}")
+                        used_by.append(where)
+
+    for n in rules_names():
+        unuse(rules_overrides(n).get("finishes") or {}, lambda k, n=n: reset_rule(k, rules_name=n), f"rules file {n}")
+    for p in PJ.list_projects():
+        f = PJ.folder(p["id"])
+        d = project_info(f)
+        fin = d.get("finishes") or {}
+        before = json.dumps(fin, sort_keys=True)
+        for slot, v in list(fin.items()):
+            if v == mid:
+                del fin[slot]
+            elif isinstance(v, dict):
+                fin[slot] = {rt: x for rt, x in v.items() if x != mid}
+        if json.dumps(fin, sort_keys=True) != before:
+            used_by.append(f"project {p['name']}")
+        d["finishes"] = fin
+        save_project_info(d, f)
+    gone = _own_texture(entry.get("texture"))
+    if gone is not None:
+        gone.unlink()
+    return {"id": mid, "deleted": True, "was_used_by": sorted(set(used_by))}
 
 
 def _data_url(s: str) -> bytes:
@@ -184,7 +267,11 @@ class Studio:
             "editing_rules": self.editing_rules,
             "rules_files": [{"name": n, "used_by": [p["name"] for p in projects if p["rules"] == n],
                              "changes": len(_flatten(rules_overrides(n)))} for n in rules_names()],
-            "project_rules": {k: rules.get(k) for k in ("walls", "doors", "model3d", "room_types", "stairs")},
+            # the project's Rules tab: the rules it is drawn with, what it changes itself, and its rules file's values
+            "project_rules": {k: v for k, v in rules.items() if k not in ("materials", "finishes", "units")} if project else None,
+            "project_changed": _flatten(project_rule_changes()) if project else [],
+            "project_base": {k: v for k, v in load_rules(rules_name=project["rules"]).items()
+                             if k not in ("materials", "finishes", "units")} if project else None,
             "room_types": [t for t in rules["room_types"] if t != "default"],
             "plan_room_types": sorted({r.type for r in plan.rooms}) if plan else [],
             "projects": projects, "project": project,
@@ -246,42 +333,15 @@ class Studio:
             self.restyle()
         return mid
 
-    def delete_material(self, mid: str) -> None:
-        if mid in (defaults().get("materials") or {}):
-            raise ValueError("built-in materials cannot be deleted")
-        from ..rules import materials_overrides
+    def delete_material(self, mid: str) -> dict:
+        out = delete_material(mid)
+        self.restyle()
+        return out
 
-        entry = (materials_overrides().get("materials") or {}).get(mid)
-        if entry is None:
-            raise KeyError(f"no material {mid!r} of yours")
-        reset_rule(f"materials.{mid}")
-
-        def unuse(fin: dict, reset) -> None:  # anything that used it goes back to the layer below
-            for slot, v in list(fin.items()):
-                if v == mid:
-                    reset(f"finishes.{slot}")
-                elif isinstance(v, dict):
-                    for rt, x in v.items():
-                        if x == mid:
-                            reset(f"finishes.{slot}.{rt}")
-
-        for n in rules_names():
-            unuse(rules_overrides(n).get("finishes") or {}, lambda k, n=n: reset_rule(k, rules_name=n))
-        for p in PJ.list_projects():
-            f = PJ.folder(p["id"])
-            d = project_info(f)
-            fin = d.get("finishes") or {}
-            for slot, v in list(fin.items()):
-                if v == mid:
-                    del fin[slot]
-                elif isinstance(v, dict):
-                    fin[slot] = {rt: x for rt, x in v.items() if x != mid}
-            d["finishes"] = fin
-            save_project_info(d, f)
-        if entry.get("texture"):
-            f = studio_dir() / "textures" / entry["texture"]
-            if f.exists():
-                f.unlink()
+    def update_material(self, mid: str, changes: dict) -> dict:
+        out = update_material(mid, **changes)
+        self.restyle()
+        return out
 
     # ---- pages --------------------------------------------------------------------------------
     def viewer(self, plan_rel: str | None = None) -> str:
@@ -524,11 +584,11 @@ def make_handler(studio: Studio, port_ref: list):
                 with studio.lock:
                     out: dict = {}
                     if path == "/api/rule":  # rules_file: in that rules file (the library page), else the project
-                        set_rule(body["key"], body.get("value"), rules_name=body.get("rules_file"))
+                        set_rule(body["key"], body.get("value"), rules_name=body.get("rules_file"), scope=body.get("scope"))
                         if str(body["key"]).startswith("finishes") and not body.get("rules_file"):
                             studio.restyle()
                     elif path == "/api/rule/reset":
-                        reset_rule(body["key"], rules_name=body.get("rules_file"))
+                        reset_rule(body["key"], rules_name=body.get("rules_file"), scope=body.get("scope"))
                         if str(body["key"]).startswith("finishes") and not body.get("rules_file"):
                             studio.restyle()
                     elif path == "/api/project/new":
@@ -547,6 +607,11 @@ def make_handler(studio: Studio, port_ref: list):
                         if body["id"] == studio.project:
                             studio.open_project(studio.project, remember=False)
                             studio.restyle()
+                    elif path == "/api/project/rules/clear":  # drop the open project's own rule changes
+                        out["cleared"] = clear_project_rules()
+                    elif path == "/api/project/rules/save":  # its rules become a rules file in the library
+                        out["saved"] = save_project_rules_as(body.get("name", ""))
+                        studio.open_project(studio.project, remember=False)
                     elif path == "/api/project/rename":
                         PJ.rename(body["id"], body["name"])
                     elif path == "/api/rulesfile/new":
@@ -575,7 +640,9 @@ def make_handler(studio: Studio, port_ref: list):
                     elif path == "/api/material":
                         out["created"] = studio.add_material(body)
                     elif path == "/api/material/delete":
-                        studio.delete_material(body["id"])
+                        out["deleted"] = studio.delete_material(body["id"])
+                    elif path == "/api/material/update":
+                        out["updated"] = studio.update_material(body["id"], body.get("changes") or {})
                     elif path == "/api/plan":
                         if body["file"] not in {p["file"] for p in find_plans()}:
                             raise ValueError("pick one of the listed plans")

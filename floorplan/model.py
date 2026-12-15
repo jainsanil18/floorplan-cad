@@ -4,6 +4,10 @@ Units are millimetres. Origin is bottom-left, x runs east, y runs north.
 A room is an axis-aligned rectangle measured on wall centrelines; rooms tile the
 footprint. Walls are not drawn by hand: every room edge becomes wall, an edge two
 rooms share is an interior wall, an edge only one room has is an exterior wall.
+
+A room that isn't a rectangle (an L-shaped living room, a T-shaped hall) is its main rectangle plus `parts`:
+more rectangles [x, y, w, h] that join it edge to edge. Where two pieces of one room meet there is no wall, so
+the room is one space; its area, floor and outline are the union of its pieces.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ class Room:
     w: float
     h: float
     storey: int = 0  # index into Plan.storeys; 0 = ground
+    parts: list = field(default_factory=list)  # more rectangles [x, y, w, h] of the same room (an L or T shape)
 
     @property
     def x2(self) -> float:
@@ -35,8 +40,33 @@ class Room:
     def y2(self) -> float:
         return self.y + self.h
 
-    def edge(self, side: str) -> tuple[str, float, float, float]:
-        """(orientation, line coordinate, start, end). 'H' lines are y=const, 'V' lines are x=const."""
+    def cells(self) -> list[tuple[float, float, float, float]]:
+        """Every rectangle of the room, the main one first: (x, y, w, h)."""
+        return [(self.x, self.y, self.w, self.h), *[tuple(float(v) for v in p) for p in self.parts]]
+
+    def cell(self, i: int) -> "Room":
+        """One rectangle of the room, as a plain rectangular room of the same name."""
+        cs = self.cells()
+        if not 0 <= i < len(cs):
+            raise ValueError(f"{self.name} has {len(cs)} part{'s' if len(cs) > 1 else ''} (0 to {len(cs) - 1}); no part {i}")
+        return Room(self.name, self.type, *cs[i], self.storey)
+
+    def bounds(self) -> tuple[float, float, float, float]:
+        cs = self.cells()
+        return (min(c[0] for c in cs), min(c[1] for c in cs), max(c[0] + c[2] for c in cs), max(c[1] + c[3] for c in cs))
+
+    def poly(self):
+        """The room's outline on wall centrelines, as a shapely shape."""
+        from shapely.geometry import box
+        from shapely.ops import unary_union
+
+        return unary_union([box(x, y, x + w, y + h) for x, y, w, h in self.cells()])
+
+    def edge(self, side: str, part: int = 0) -> tuple[str, float, float, float]:
+        """(orientation, line coordinate, start, end) of a side of one of its rectangles (the main one by
+        default). 'H' lines are y=const, 'V' lines are x=const."""
+        if part:
+            return self.cell(part).edge(side)
         side = side.upper()
         if side == "S":
             return ("H", self.y, self.x, self.x2)
@@ -60,6 +90,9 @@ class Door:
     swing_into: str | None = None  # room the leaf swings into; default room_a
     side: str | None = None  # required when room_b is "outside": which side of room_a
     hinge: str = "start"  # "start" or "end" of the gap
+    style: str = "single"  # single (one leaf), double (two leaves), sliding, french (two glazed leaves)
+    height: float | None = None  # mm; None = the rules' model3d.door_height_mm
+    part: int = 0  # a door to outside: which rectangle of room_a's (for an L-shaped room; 0 = the main one)
 
 
 @dataclass
@@ -69,6 +102,39 @@ class Window:
     side: str
     width: float
     position: float = 0.5
+    style: str = "casement"  # casement, sliding, fixed, ventilator (small, high up), french (glass to the floor)
+    height: float | None = None  # mm; None = the style's usual height (the rules' windows.height_mm for most)
+    sill: float | None = None  # mm above the floor; None = the style's usual sill (the rules' model3d.window_sill_mm)
+    part: int = 0  # which rectangle of the room the side belongs to (for an L-shaped room; 0 = the main one)
+
+
+DOOR_STYLES = ("single", "double", "sliding", "french")
+WINDOW_STYLES = ("casement", "sliding", "fixed", "ventilator", "french")
+VENTILATOR_MM = 450  # a ventilator's usual height; its top lines up with the door heads
+
+
+def door_height(d: Door, rules: dict) -> float:
+    """How tall a door's opening is."""
+    return float(d.height or rules["model3d"]["door_height_mm"])
+
+
+def window_span(w: Window, rules: dict) -> tuple[float, float]:
+    """(sill, head) of a window, mm above its floor: its own values, else its style's usual ones, else the rules'."""
+    door_h = float(rules["model3d"]["door_height_mm"])
+    if w.style == "french":
+        sill, height = 0.0, door_h
+    elif w.style == "ventilator":
+        height = float(VENTILATOR_MM)
+        sill = door_h - height
+    else:
+        sill, height = float(rules["model3d"]["window_sill_mm"]), float(rules["windows"]["height_mm"])
+    if w.height:
+        height = float(w.height)
+        if w.style == "ventilator" and w.sill is None:
+            sill = door_h - height
+    if w.sill is not None:
+        sill = float(w.sill)
+    return sill, sill + height
 
 
 @dataclass
@@ -229,21 +295,30 @@ class WallSeg:
         return len(self.rooms) == 1
 
 
+INSIDE = {"S": 1, "W": 1, "N": -1, "E": -1}  # which side of an edge's line the room lies on
+
+
 def wall_segments(plan: Plan) -> list[WallSeg]:
-    """Split every room edge at every breakpoint on its line, then merge runs that border the same rooms."""
-    lines: dict[tuple[str, float], list[tuple[float, float, str]]] = {}
+    """Split every room edge at every breakpoint on its line, then merge runs that border the same rooms. Where a
+    room's own rectangles meet (one room on both sides of the line) there is no wall."""
+    lines: dict[tuple[str, float], list[tuple[float, float, str, int]]] = {}
     for r in plan.rooms:
-        for side in SIDES:
-            o, c, s, e = r.edge(side)
-            lines.setdefault((r.storey, o, round(c, 3)), []).append((s, e, r.name))
+        for i in range(len(r.cells())):
+            cell = r.cell(i) if i else r
+            for side in SIDES:
+                o, c, s, e = cell.edge(side)
+                lines.setdefault((r.storey, o, round(c, 3)), []).append((s, e, r.name, INSIDE[side]))
 
     segs: list[WallSeg] = []
     for (_storey, o, c), spans in sorted(lines.items()):
-        pts = sorted({round(v, 3) for s, e, _ in spans for v in (s, e)})
+        pts = sorted({round(v, 3) for s, e, _, _ in spans for v in (s, e)})
         run: WallSeg | None = None
         for a, b in zip(pts, pts[1:]):
             mid = (a + b) / 2
-            owners = tuple(sorted({n for s, e, n in spans if s - EPS <= mid <= e + EPS}))
+            here = [(n, k) for s, e, n, k in spans if s - EPS <= mid <= e + EPS]
+            owners = tuple(sorted({n for n, _ in here}))
+            if len(owners) == 1 and {k for _, k in here} == {1, -1}:
+                owners = ()  # inside one room: two of its rectangles meet here
             if not owners:
                 if run:
                     segs.append(run)
@@ -303,22 +378,46 @@ def clear_size(plan: Plan, room: Room, rules: dict) -> tuple[float, float]:
     return (x2 - x1, y2 - y1)
 
 
+def clear_poly(plan: Plan, room: Room, rules: dict):
+    """The room's floor inside its walls, as a shapely shape: for a room of several rectangles, its outline less
+    the walls round it (exact even where a side is part wall, part open to another of its rectangles)."""
+    from shapely.geometry import LineString, box
+    from shapely.ops import unary_union
+
+    if not room.parts:
+        return box(*clear_rect(plan, room, rules))
+    sub = storey_plan(plan, room.storey)
+    walls = []
+    for seg in wall_segments(sub):
+        if room.name in seg.rooms:
+            a, b = ((seg.start, seg.coord), (seg.end, seg.coord)) if seg.orient == "H" else ((seg.coord, seg.start), (seg.coord, seg.end))
+            walls.append(LineString([a, b]).buffer(wall_thickness(seg, rules, sub) / 2, cap_style="square", join_style="mitre"))
+    return room.poly().difference(unary_union(walls)) if walls else room.poly()
+
+
 def clear_area_m2(plan: Plan, room: Room, rules: dict) -> float:
+    if room.parts:
+        return clear_poly(plan, room, rules).area / 1e6
     w, h = clear_size(plan, room, rules)
     return max(w, 0) * max(h, 0) / 1e6
 
 
 def shared_span(a: Room, b: Room) -> tuple[str, float, float, float, str] | None:
-    """Longest wall run two rooms share: (orientation, coord, start, end, side of a)."""
+    """Longest wall run two rooms share: (orientation, coord, start, end, side of a). Rooms with several
+    rectangles: the longest run between any of them."""
     best = None
-    for side_a, side_b in (("E", "W"), ("W", "E"), ("N", "S"), ("S", "N")):
-        oa, ca, sa, ea = a.edge(side_a)
-        _, cb, sb, eb = b.edge(side_b)
-        if abs(ca - cb) > EPS:
-            continue
-        s, e = max(sa, sb), min(ea, eb)
-        if e - s > EPS and (best is None or e - s > best[3] - best[2]):
-            best = (oa, ca, s, e, side_a)
+    for i in range(len(a.cells())):
+        ca_ = a.cell(i) if i else a
+        for j in range(len(b.cells())):
+            cb_ = b.cell(j) if j else b
+            for side_a, side_b in (("E", "W"), ("W", "E"), ("N", "S"), ("S", "N")):
+                oa, ca, sa, ea = ca_.edge(side_a)
+                _, cb, sb, eb = cb_.edge(side_b)
+                if abs(ca - cb) > EPS:
+                    continue
+                s, e = max(sa, sb), min(ea, eb)
+                if e - s > EPS and (best is None or e - s > best[3] - best[2]):
+                    best = (oa, ca, s, e, side_a)
     return best
 
 
@@ -339,7 +438,7 @@ def opening_geom(plan: Plan, item: Door | Window) -> OpeningGeom:
     """Where a door or window sits. Raises ValueError if it cannot be placed at all."""
     if isinstance(item, Window):
         r = plan.room(item.room)
-        o, c, s, e = r.edge(item.side)
+        o, c, s, e = r.edge(item.side, item.part)
         kind = "window"
     else:
         a = plan.room(item.room_a)
@@ -347,7 +446,7 @@ def opening_geom(plan: Plan, item: Door | Window) -> OpeningGeom:
         if item.room_b.lower() == OUTSIDE:
             if not item.side:
                 raise ValueError(f"door {item.id} goes outside, so it needs a side (N/S/E/W) of {a.name}")
-            o, c, s, e = a.edge(item.side)
+            o, c, s, e = a.edge(item.side, item.part)
         else:
             span = shared_span(a, plan.room(item.room_b))
             if span is None:
@@ -372,9 +471,5 @@ def all_openings(plan: Plan) -> tuple[list[OpeningGeom], list[str]]:
 def footprint(plan: Plan) -> tuple[float, float, float, float] | None:
     if not plan.rooms:
         return None
-    return (
-        min(r.x for r in plan.rooms),
-        min(r.y for r in plan.rooms),
-        max(r.x2 for r in plan.rooms),
-        max(r.y2 for r in plan.rooms),
-    )
+    bs = [r.bounds() for r in plan.rooms]
+    return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))

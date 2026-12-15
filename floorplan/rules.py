@@ -4,11 +4,13 @@
 2. the materials library (Studio/materials.yaml), shared by every project;
 3. a rules file from the library: "Default" (Studio/rules.yaml) or a named one (Studio/rules/<name>.yaml), the one
    the open project picked;
-4. the open project's own material choices (`finishes` in its project.json);
+4. the open project's own changes: its rule changes (`rule_changes` in its project.json) and its material
+   choices (`finishes`), so one project can differ from its rules file without touching the others;
 5. any rules file named for one run (FLOORPLAN_RULES, or a path given to load_rules).
 
-set_rule and reset_rule write each change to the layer it belongs to: a material to the library, a finish to the
-open project (or the rules file when no project is open), anything else to the rules file.
+set_rule and reset_rule write each change to the layer it belongs to: a material to the library; with a project
+open, anything else to that project (scope="rules_file" changes its shared rules file instead); with no project
+open, to the rules file.
 """
 
 from __future__ import annotations
@@ -28,7 +30,9 @@ from .paths import (
 
 DEFAULT_RULES = Path(__file__).parent / "rules" / "default.yaml"
 # where new keys may be added (anywhere else a key must already exist in the defaults)
-OPEN_SECTIONS = ("room_types", "materials", "finishes.floors")
+OPEN_SECTIONS = ("room_types", "materials", "finishes.floors", "furniture_kinds")
+PROJECT_RULES = "rule_changes"  # the key in project.json that holds a project's own rule changes
+SCOPES = ("project", "rules_file")
 RULES_HEAD = ("# Changes to the Floorplan CAD rules, merged over the built-in defaults.\n"
               "# The app and Claude edit this file; you can edit it by hand too.\n")
 MATERIALS_HEAD = ("# Your materials library, shared by every project. The app and Claude add to it;\n"
@@ -154,14 +158,31 @@ def _projects_follow(old: str, new: str | None) -> None:
     rules_renamed(old, new)
 
 
+def project_overrides(folder: Path | None = None) -> dict:
+    """What the open project (or the project in `folder`) changes over its rules file: its own rule changes and
+    its material choices."""
+    info = project_info(folder)
+    over = copy.deepcopy(info.get(PROJECT_RULES) or {})
+    if not isinstance(over, dict):
+        over = {}
+    over.pop("materials", None)  # materials always live in the library
+    if info.get("finishes"):
+        over = _merge(over, {"finishes": info["finishes"]})
+    return over
+
+
+def project_rule_changes(folder: Path | None = None) -> dict:
+    """Just the project's own rule changes (not its finishes)."""
+    d = project_info(folder).get(PROJECT_RULES)
+    return copy.deepcopy(d) if isinstance(d, dict) else {}
+
+
 def user_overrides(rules_name: str | None = None) -> dict:
     """Everything the user changed, in the layers that apply: the materials library, the rules file and (for the
-    open project) its own finishes."""
+    open project) its own changes."""
     over = _merge(materials_overrides(), rules_overrides(rules_name))
     if rules_name is None and project_dir() is not None:
-        fin = project_info().get("finishes")
-        if fin:
-            over = _merge(over, {"finishes": fin})
+        over = _merge(over, project_overrides())
     return over
 
 
@@ -235,25 +256,48 @@ def _same_kind(old, new, key: str) -> None:
         raise ValueError(f"{key} cannot be negative")
 
 
-def _layer(parts: list[str], rules_name: str | None):
+def _scope(scope: str | None, rules_name: str | None) -> str:
+    """Where a change goes: 'project' (the open project's own layer) or 'rules_file'."""
+    if scope is not None and scope not in SCOPES:
+        raise ValueError(f"scope is one of {', '.join(SCOPES)}")
+    if rules_name is not None:
+        return "rules_file"  # a named rules file (the library's Rules files page)
+    if project_dir() is None:
+        if scope == "project":
+            raise ValueError("no project is open, so there is no project to change; the change can go to the rules file")
+        return "rules_file"
+    return scope or "project"
+
+
+def _layer(parts: list[str], rules_name: str | None, scope: str | None = None):
     """(what the layer holds now, how to save it, where) for a key."""
     migrate_materials()
     if parts[0] == "materials":
         f = materials_file()
         return _read_opt(f), lambda d: _write(f, d, MATERIALS_HEAD), f
-    if parts[0] == "finishes" and rules_name is None and project_dir() is not None:
+    if _scope(scope, rules_name) == "project":
+        field = "finishes" if parts[0] == "finishes" else PROJECT_RULES
+
         def save(d: dict) -> Path:
             info = project_info()
-            info["finishes"] = d.get("finishes") or {}
+            if field == "finishes":
+                info["finishes"] = d.get("finishes") or {}
+            elif d:
+                info[PROJECT_RULES] = d
+            else:
+                info.pop(PROJECT_RULES, None)
             return save_project_info(info)
 
-        return {"finishes": copy.deepcopy(project_info().get("finishes") or {})}, save, project_dir() / "project.json"
+        held = {"finishes": copy.deepcopy(project_info().get("finishes") or {})} if field == "finishes" else project_rule_changes()
+        return held, save, project_dir() / "project.json"
     f = rules_file(rules_name or active_rules_name())
     return _read_opt(f), lambda d: _write(f, d, RULES_HEAD), f
 
 
-def set_rule(key: str, value, rules_name: str | None = None) -> dict:
-    """Change one rule. Returns {key, old, new, file}. rules_name: in that rules file, not the open project's."""
+def set_rule(key: str, value, rules_name: str | None = None, scope: str | None = None) -> dict:
+    """Change one rule. Returns {key, old, new, file, scope}. rules_name: in that rules file, not the open
+    project's. scope: with a project open, 'project' (the default: this project only) or 'rules_file' (the
+    project's rules file, so every project that uses it)."""
     if str(key).strip() == "units":
         raise ValueError("units is a setting of the app, not a rule: switch m / ft at the top of the app")
     parts = _keys(key)
@@ -265,7 +309,8 @@ def set_rule(key: str, value, rules_name: str | None = None) -> dict:
             raise KeyError(f"no rule {key!r}. New entries can only be added under: {', '.join(OPEN_SECTIONS)}") from None
         old = None
     _same_kind(old, value, key)
-    over, save, _ = _layer(parts, rules_name)
+    where = "library" if parts[0] == "materials" else _scope(scope, rules_name)
+    over, save, _ = _layer(parts, rules_name, scope)
     node = over
     for p in parts[:-1]:
         if not isinstance(node.get(p), dict):
@@ -273,13 +318,22 @@ def set_rule(key: str, value, rules_name: str | None = None) -> dict:
         node = node[p]
     node[parts[-1]] = copy.deepcopy(value)
     f = save(over)
-    return {"key": key, "old": old, "new": value, "file": str(f)}
+    out = {"key": key, "old": old, "new": value, "file": str(f), "scope": where}
+    if where == "rules_file" and rules_name is None and project_dir() is not None:
+        try:
+            own = get_rule(project_overrides(), key)
+        except KeyError:
+            pass
+        else:
+            out["note"] = f"this project keeps its own value for {key} ({own!r}); reset_rule('{key}') to follow the rules file"
+    return out
 
 
-def reset_rule(key: str, rules_name: str | None = None) -> dict:
-    """Undo a change to a rule (or a whole section): back to what the layer below says."""
+def reset_rule(key: str, rules_name: str | None = None, scope: str | None = None) -> dict:
+    """Undo a change to a rule (or a whole section): back to what the layer below says (for a project's own
+    change, its rules file)."""
     parts = _keys(key)
-    over, save, _ = _layer(parts, rules_name)
+    over, save, _ = _layer(parts, rules_name, scope)
     chain, node = [], over
     for p in parts[:-1]:
         if not isinstance(node.get(p), dict):
@@ -294,3 +348,40 @@ def reset_rule(key: str, rules_name: str | None = None) -> dict:
             del parent[p]
     save(over)
     return {"key": ".".join(parts), "reset": True}
+
+
+# ---- a project's own rules -----------------------------------------------------------------------------
+def clear_project_rules() -> list[str]:
+    """Drop every rule change the open project made (its material choices stay). Returns the keys dropped."""
+    if project_dir() is None:
+        raise ValueError("no project is open")
+    gone = _flat_keys(project_rule_changes())
+    info = project_info()
+    info.pop(PROJECT_RULES, None)
+    save_project_info(info)
+    return gone
+
+
+def save_project_rules_as(name: str) -> dict:
+    """Make a new rules file in the library from the rules the open project uses (its rules file plus its own
+    changes), and switch the project to it: its own changes move into the new file, so other projects can pick
+    the same rules."""
+    if project_dir() is None:
+        raise ValueError("no project is open")
+    base = active_rules_name()
+    name = check_rules_name(name)
+    data = _merge(rules_overrides(base), project_rule_changes())
+    data.pop("materials", None)
+    _write(rules_file(name), data, RULES_HEAD)
+    info = project_info()
+    moved = _flat_keys(info.pop(PROJECT_RULES, None) or {})
+    info["rules"] = name
+    save_project_info(info)
+    return {"rules_file": name, "copied_from": base, "moved": moved, "file": str(rules_file(name))}
+
+
+def _flat_keys(d: dict, pre: str = "") -> list[str]:
+    out = []
+    for k, v in d.items():
+        out += _flat_keys(v, f"{pre}{k}.") if isinstance(v, dict) and v else [f"{pre}{k}"]
+    return out

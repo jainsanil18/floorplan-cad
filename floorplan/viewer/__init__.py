@@ -13,7 +13,6 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
-from shapely.geometry import box
 from shapely.ops import unary_union
 
 from .. import materials as MAT
@@ -66,7 +65,7 @@ def _fallback(rules: dict, plan: Plan, p) -> list:
     if p.kind == "floor":
         c = room_type_rules(rules, plan.room(p.room).type).get("fill", [230, 230, 230])
     else:
-        c = col.get({"guard": "rail"}.get(p.kind, p.kind), [200, 200, 200])
+        c = col.get({"guard": "rail", "frame": "rail"}.get(p.kind, p.kind), [200, 200, 200])
     c = [int(v) for v in c]
     return c + [255] if len(c) == 3 else c
 
@@ -75,7 +74,7 @@ def model_json(plan: Plan, rules: dict, rules_name: str = "defaults", texture_ur
     m = build_model3d(plan, rules)
     lo, hi = m.bounds
     ext = rules["walls"]["exterior_mm"]
-    built = sum(unary_union([box(r.x, r.y, r.x2, r.y2) for r in plan.rooms if r.storey == st["index"]])
+    built = sum(unary_union([r.poly() for r in plan.rooms if r.storey == st["index"]])
                 .buffer(ext / 2, join_style="mitre").area for st in m.storeys)
     return {
         "name": plan.name,

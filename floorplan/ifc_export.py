@@ -25,15 +25,14 @@ import ifcopenshell.api.style
 import ifcopenshell.api.unit  # noqa: F401  (loads api.unit)
 import numpy as np
 from ifcopenshell.util.shape_builder import ShapeBuilder
-from shapely.geometry import box
 from shapely.ops import unary_union
 
 from .geometry2d import polys, seg_at, wall_geometry
 from .model import (
-    Door, Plan, Window, clear_area_m2, clear_rect, elevation, room_type_rules, storey_count, storey_name, storey_plan,
-    wall_height, wall_thickness,
+    Door, Plan, Window, clear_area_m2, clear_poly, clear_rect, door_height, elevation, room_type_rules, storey_count, storey_name,
+    storey_plan, wall_height, wall_thickness, window_span,
 )
-from .furniture import KINDS, plan_solids
+from .furniture import all_kinds, plan_solids
 from .stairs import stair_geoms
 
 M = 0.001  # the IFC file works in metres
@@ -53,9 +52,6 @@ def _placement(orient: str, along: float, coord: float, z: float) -> np.ndarray:
 
 def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
     m3 = rules["model3d"]
-    door_h = m3["door_height_mm"]
-    sill = m3["window_sill_mm"]
-    win_h = rules["windows"]["height_mm"]
     ext = rules["walls"]["exterior_mm"]
     col = m3["colors"]
 
@@ -133,7 +129,11 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             wall, t = ifc_walls[id(s)]
             width = o.end - o.start
             is_window = isinstance(o.item, Window)
-            z0, h = (sill, win_h) if is_window else (0, door_h)
+            if is_window:
+                z0, head = window_span(o.item, rules)
+                h = head - z0
+            else:
+                z0, h = 0, door_height(o.item, rules)
 
             opening = api.root.create_entity(f, ifc_class="IfcOpeningElement", name=f"Opening {o.id}")
             boxed(opening, width, h, t + 20, -(t + 20) / 2, _placement(o.orient, o.start, o.coord, E + z0), None)
@@ -148,6 +148,16 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             boxed(el, width, h, thick, -thick / 2, _placement(o.orient, o.start, o.coord, E + z0), glass_style if is_window else door_style)
             el.OverallWidth = width * M
             el.OverallHeight = h * M
+            try:  # IFC4: how it opens
+                if is_window:
+                    el.PartitioningType = "DOUBLE_PANEL_VERTICAL" if o.item.style == "sliding" or width > 900 else "SINGLE_PANEL"
+                    el.PredefinedType = "WINDOW"
+                else:
+                    el.OperationType = {"double": "DOUBLE_DOOR_SINGLE_SWING", "french": "DOUBLE_DOOR_SINGLE_SWING",
+                                        "sliding": "SLIDING_TO_LEFT"}.get(o.item.style, "SINGLE_SWING_LEFT")
+                    el.PredefinedType = "DOOR"
+            except (AttributeError, TypeError, ValueError):
+                pass
             api.spatial.assign_container(f, products=[el], relating_structure=storey)
             api.feature.add_filling(f, opening=opening, element=el)
 
@@ -157,14 +167,22 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             fill = room_type_rules(rules, r.type).get("fill", [230, 230, 230])
             sp = api.root.create_entity(f, ifc_class="IfcSpace", name=r.name)
             sp.LongName = r.type.title()
-            boxed(sp, x2 - x1, H, y2 - y1, 0, _placement("H", x1, y1, E), style_for(f"Space {r.type}", list(fill) + [90]))
+            shape = clear_poly(plan, r, rules) if r.parts else None
+            if shape is not None and shape.geom_type == "Polygon":  # an L- or T-shaped room: its own outline, extruded
+                rep = api.geometry.add_slab_representation(f, context=body, depth=H * M,
+                                                            polyline=[(x * M, y * M) for x, y in list(shape.exterior.coords)[:-1]])
+                api.geometry.assign_representation(f, product=sp, representation=rep)
+                api.geometry.edit_object_placement(f, product=sp, matrix=_placement("H", 0, 0, E), is_si=True)
+                api.style.assign_representation_styles(f, shape_representation=rep, styles=[style_for(f"Space {r.type}", list(fill) + [90])])
+            else:
+                boxed(sp, x2 - x1, H, y2 - y1, 0, _placement("H", x1, y1, E), style_for(f"Space {r.type}", list(fill) + [90]))
             api.aggregate.assign_object(f, products=[sp], relating_object=storey)
             area = clear_area_m2(plan, r, rules)
             qto = api.pset.add_qto(f, product=sp, name="Qto_SpaceBaseQuantities")
             api.pset.edit_qto(f, qto=qto, properties={"NetFloorArea": round(area, 3), "Height": H * M})
 
         # --- floor slab under this storey, with a void for each stair coming up from below
-        outline = unary_union([box(r.x, r.y, r.x2, r.y2) for r in sub.rooms]).buffer(ext / 2, join_style="mitre")
+        outline = unary_union([r.poly() for r in sub.rooms]).buffer(ext / 2, join_style="mitre")
         for k, poly in enumerate(polys(outline)):
             slab = api.root.create_entity(f, ifc_class="IfcSlab", name=f"{prefix}Floor slab{f' {k + 1}' if k else ''}",
                                           predefined_type="BASESLAB" if st == 0 else "FLOOR")
@@ -221,7 +239,7 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
                          "desk": "DESK"}.get(fu.kind, "TABLE")
             elif fu.kind in ("wardrobe", "storage", "tv_unit", "counter"):
                 ptype = "SHELF" if fu.kind in ("storage", "tv_unit") else "NOTDEFINED"
-            el = api.root.create_entity(f, ifc_class=cls, name=f"{prefix}{fu.label or KINDS.get(fu.kind, {}).get('label', fu.kind)} {fu.id} ({fu.room})",
+            el = api.root.create_entity(f, ifc_class=cls, name=f"{prefix}{fu.label or all_kinds(rules).get(fu.kind, {}).get('label', fu.kind)} {fu.id} ({fu.room})",
                                         predefined_type=ptype)
             rep = builder.get_representation(body, items)
             api.geometry.assign_representation(f, product=el, representation=rep)

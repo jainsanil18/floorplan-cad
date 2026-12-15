@@ -114,6 +114,79 @@ def test_image_materials_and_bad_input(studio, tmp_path):
     assert add_material("Tile photo", pattern="solid", colors=["#ffffff"]) == "tile_photo_2"  # names never clash
 
 
+def test_claude_draws_a_texture(studio):
+    """A drawing is how Claude designs a texture the patterns can't make; shapes crossing an edge wrap round."""
+    from floorplan.studio import add_material
+
+    dot = {"background": "#ffffff", "shapes": [{"type": "circle", "cx": 1.0, "cy": 0.5, "r": 0.1, "fill": "#ff0000"}], "noise": 0}
+    im = np.asarray(Image.open(io.BytesIO(M.draw_texture(dot))).convert("RGB")).astype(int)
+    px = M.PX
+    assert tuple(im[px // 2, 2]) == pytest.approx((255, 0, 0), abs=8)  # the half off the right edge is on the left
+    assert tuple(im[px // 2, px - 3]) == pytest.approx((255, 0, 0), abs=8)
+    assert tuple(im[px // 2, px // 2]) == (255, 255, 255)
+    mid = add_material("Hex tiles", drawing={"background": "#ccc8b8", "shapes": [
+        {"type": "polygon", "points": [[0.25, 0.1], [0.75, 0.1], [0.9, 0.5], [0.75, 0.9], [0.25, 0.9], [0.1, 0.5]],
+         "fill": "#2f6e73", "stroke": "#ffffff", "width": 0.01},
+        {"type": "line", "points": [[0, 0], [1, 1]], "stroke": "#000000"},
+        {"type": "rect", "x": 0.9, "y": 0.9, "w": 0.2, "h": 0.2, "fill": "#e9e4d8"},
+        {"type": "ellipse", "cx": 0.5, "cy": 0.5, "rx": 0.1, "ry": 0.05, "fill": "#ffffff"}]}, size_mm=600, use_for="floors")
+    entry = load_rules()["materials"][mid]
+    assert entry["texture"] == "hex_tiles.png" and (studio / "textures" / "hex_tiles.png").exists()
+    assert len(entry["drawing"]["shapes"]) == 4 and entry["drawing"]["background"] == "#ccc8b8"
+    assert M.describe(load_rules())["materials"][mid]["source"] == "drawing (4 shapes)"
+    assert M.image_bytes(load_rules(), mid)[1] == "image/png"
+    for bad, msg in (({"shapes": [{"type": "star"}]}, "type"), ({"shapes": [{"type": "rect", "x": 0, "fill": "#fff000"}]}, "needs"),
+                     ({"shapes": [{"type": "polygon", "points": [[0, 0], [1, 1]], "fill": "#ffffff"}]}, "points"),
+                     ({"shapes": [{"type": "circle", "cx": 0, "cy": 0, "r": 1}]}, "fill or a stroke"),
+                     ({"shapes": [{"type": "circle", "cx": 0, "cy": 0, "r": 1, "fill": "red"}]}, "#rrggbb"),
+                     ({"shapes": [{"type": "line", "points": [[0, 0], [1, 1]], "width": 2}]}, "width"),
+                     ({"shapes": [{"type": "rect", "x": 0, "y": 0, "w": 1, "h": 1, "fill": "#ffffff"}] * 601}, "at most"),
+                     ({"layers": []}, "background, shapes"), ({"noise": 3}, "noise")):
+        with pytest.raises(ValueError, match=msg):
+            add_material("Bad", drawing=bad)
+    with pytest.raises(ValueError, match="one of"):
+        add_material("Bad", drawing=dot, pattern="tiles", colors=["#ffffff"])
+
+
+def test_materials_are_changed_and_deleted(studio, tmp_path):
+    from floorplan.studio import add_material, delete_material, update_material
+
+    mid = add_material("Slate", pattern="tiles", colors=["#5f6b73", "#2f363b"], size_mm=600)
+    out = update_material(mid, colors=["#444444", "#111111"], size_mm=800, name="Dark slate")
+    assert out["changed"] == ["colors", "name", "size_mm"]
+    e = load_rules()["materials"][mid]
+    assert e["pattern"] == "tiles" and e["colors"] == ["#444444", "#111111"] and e["size_mm"] == 800 and e["name"] == "Dark slate"
+    update_material(mid, drawing={"background": "#555555", "shapes": [{"type": "rect", "x": 0, "y": 0, "w": 0.5, "h": 0.5, "fill": "#333333"}]})
+    e = load_rules()["materials"][mid]
+    assert "pattern" not in e and "colors" not in e and e["texture"] == f"{mid}.png" and e["size_mm"] == 800
+    photo = tmp_path / "slate.jpg"
+    Image.new("RGB", (64, 64), "#334455").save(photo)
+    update_material(mid, image=str(photo))
+    e = load_rules()["materials"][mid]
+    assert e["texture"] == f"{mid}.jpg" and "drawing" not in e
+    assert not (studio / "textures" / f"{mid}.png").exists()  # the old drawn image is gone
+    with pytest.raises(ValueError, match="recoloured"):
+        update_material(mid, colors=["#ffffff"])
+    with pytest.raises(ValueError, match="say what to change"):
+        update_material(mid)
+    with pytest.raises(KeyError):
+        update_material("nothing_like_it", size_mm=500)
+    # a built-in material can be changed, and deleting it puts the built-in version back
+    builtin = next(iter(defaults()["materials"]))
+    update_material(builtin, size_mm=1234, roughness=0.2)
+    assert load_rules()["materials"][builtin]["size_mm"] == 1234
+    assert delete_material(builtin) == {"id": builtin, "deleted": False, "restored": "the built-in version"}
+    assert load_rules()["materials"][builtin] == defaults()["materials"][builtin]
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        delete_material(builtin)
+    # deleting one of the user's own takes its image too, and whatever used it goes back
+    set_rule("finishes.walls", mid)
+    out = delete_material(mid)
+    assert out["deleted"] is True and out["was_used_by"] == ["rules file Default"]
+    assert mid not in load_rules()["materials"] and not (studio / "textures" / f"{mid}.jpg").exists()
+    assert load_rules()["finishes"].get("walls") != mid
+
+
 def test_viewer_and_glb_carry_textures(studio, tmp_path):
     from floorplan.studio import set_finish
 
@@ -190,15 +263,24 @@ def test_claude_tools_for_rules_and_materials(studio):
     from floorplan import server
 
     names = {t.name for t in asyncio.run(server.mcp.list_tools())}
-    assert {"set_rule", "reset_rule", "list_materials", "set_finish", "add_material", "open_studio"} <= names
+    assert {"set_rule", "reset_rule", "list_materials", "set_finish", "add_material", "update_material",
+            "delete_material", "save_rules_file", "open_studio"} <= names
     server.S.open_plan(str(HOUSE))
     out = json.loads(server.set_rule("room_types.bedroom.min_area_m2", 30))
     assert out["plan_check"]["error_count"] > 0  # the open plan is re-checked against the new rule
     assert server.S.rules["room_types"]["bedroom"]["min_area_m2"] == 30
-    json.loads(server.add_material("Herringbone grey", pattern="planks", colors=["#8d8a84", "#b5b1a9"], size_mm=900,
-                                   use_for="floors", room_type="bedroom"))
+    pic, info = server.add_material("Herringbone grey", pattern="planks", colors=["#8d8a84", "#b5b1a9"], size_mm=900,
+                                    use_for="floors", room_type="bedroom")
+    assert Image.open(pic.path).size == (512, 512) and json.loads(info)["added"] == "herringbone_grey"
     lib = json.loads(server.list_materials())
     assert lib["finishes"]["floors"]["bedroom"] == "herringbone_grey"
+    drawing = {"background": "#8a6440", "shapes": [{"type": "polygon", "points": [[0, 0], [0.5, 0], [0.5, 0.125], [0, 0.125]],
+                                                    "fill": "#b98a5a"}]}
+    out = json.loads(server.update_material("herringbone_grey", drawing=drawing, size_mm=1200)[1])
+    assert out["material"]["source"] == "drawing (1 shapes)" and out["material"]["size_mm"] == 1200
+    out = json.loads(server.delete_material("herringbone_grey"))
+    assert out["deleted"] and "herringbone_grey" not in json.loads(server.list_materials())["materials"]
+    assert server.S.rules["finishes"]["floors"].get("bedroom") != "herringbone_grey"
     json.loads(server.reset_rule("room_types.bedroom"))
     assert server.S.rules["room_types"]["bedroom"]["min_area_m2"] == defaults()["room_types"]["bedroom"]["min_area_m2"]
 

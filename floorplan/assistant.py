@@ -202,9 +202,14 @@ def instructions(folder: Path, project: dict | None = None, rules_name: str = "D
     if project:
         where = (f"You are working on the project \"{project.get('name')}\", in the folder {folder}: save every plan "
                  "and export there (plain file names are fine), so it appears in the project. "
-                 f"This project uses the rules file \"{rules_name}\". set_finish changes this project's materials only; "
-                 "add_material adds a material to the library every project shares; set_rule changes the rules file, "
-                 "so every project using it. ")
+                 f"This project uses the rules file \"{rules_name}\". You may change this project's rules and materials "
+                 "whenever the person asks, without sending them to the library: set_rule and reset_rule change this "
+                 "project only (other projects keep theirs), set_finish picks this project's materials, and add_material "
+                 "makes a new texture in the library every project shares (from a pattern and colours, a drawing you "
+                 "design from shapes, or an image file on this computer) and, with use_for, uses it here; "
+                 "update_material changes one and delete_material removes one the person made (only when asked). Only pass scope='rules_file' to set_rule when "
+                 f"the person wants \"{rules_name}\" itself changed, for every project using it; save_rules_file(name) "
+                 "keeps this project's rules as a new rules file other projects can pick. ")
         if project.get("source"):
             where += f"The project was started from {project['source']}. "
         if plan:
