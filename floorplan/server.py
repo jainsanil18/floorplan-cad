@@ -192,6 +192,7 @@ MM_W = "Size along x (west to east), mm, centreline to centreline."
 MM_D = "Size along y (south to north), mm, centreline to centreline."
 SCOPE = ("Where the change is kept. Omit: in the open project only (or the rules file when no project is open). "
          "'rules_file': in the shared rules file, for every project that uses it; only when the user asks.")
+STYLE = "line: the usual drawing. render: elevations and sections drawn in colour, each material its own tone and darker with depth, with the shadows eaves, chajjas, window reveals and projections cast (light from over your left shoulder at 45°, the draughtsman's convention); for presentations."
 SIDE4 = "Side of the room, as a compass point: N, S, E or W (north is up in the drawing)."
 POS01 = "Where its centre sits along the wall, 0..1, measured from the west end (N/S walls) or south end (E/W walls)."
 PART = ("For a room made L-, T- or U-shaped with extend_room: which of its rectangles the wall belongs to "
@@ -920,11 +921,12 @@ VIEW = ("What to draw: plan (the floor plans), elevations (all four sides), sout
 
 @tool("Preview the 2D drawing", idempotent=True)
 def preview(dpi: Annotated[int, P("Picture resolution; 110 is usually enough, higher for small details.")] = 110,
-            view: Annotated[str, P(VIEW)] = "plan") -> list:
+            view: Annotated[str, P(VIEW)] = "plan",
+            style: Annotated[Literal["line", "render"], P(STYLE)] = "line") -> list:
     """Draw the open plan as the DXF will look and return the picture, to check your work by eye: the plans, or its
     elevations and sections (view=). It is also saved as a PNG in the plans folder. Works with rule errors and
     reports their count. For the 3D model use preview_3d; to write the CAD file use export."""
-    path = S.preview(dpi=dpi, view=view)
+    path = S.preview(dpi=dpi, view=view, style=style)
     s = S.check()
     return [Image(path=str(path)), f"Preview saved to {path}. {s['error_count']} errors, {s['warning_count']} warnings."]
 
@@ -990,12 +992,13 @@ def schedule(tables: Annotated[list[Literal["doors", "windows", "elements", "qua
 def export(path: Annotated[str | None, P("Where to write it (relative paths are in the plans folder). Omit for <name>.dxf or .dwg in the plans folder.")] = None,
            format: Annotated[Literal["dxf", "dwg"], P("dxf: opens in AutoCAD and any CAD program. dwg: needs the ODA File Converter installed.")] = "dxf",
            force: Annotated[bool, P("Write it even with rule errors. Tell the user when you do.")] = False,
-           view: Annotated[str, P(VIEW + " Elevations and sections are DXF only, written to <name>-<view>.dxf.")] = "plan") -> str:
+           view: Annotated[str, P(VIEW + " Elevations and sections are DXF only, written to <name>-<view>.dxf.")] = "plan",
+           style: Annotated[Literal["line", "render"], P(STYLE)] = "line") -> str:
     """Write the open plan as a 2D CAD drawing: the plans (walls, doors, windows, labels, dimensions, furniture,
     elements, grid, section marks) on the layers the rules name, or its elevations or sections (view=). A file
     already at that path is replaced. While rule errors remain it writes nothing and returns the errors, unless
     force=true. Returns the file written and any warnings."""
-    return _j(S.export(path, format, force, view))
+    return _j(S.export(path, format, force, view, style))
 
 
 @tool("Preview the 3D model", idempotent=True)

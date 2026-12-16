@@ -50,6 +50,7 @@ class View:
     u1: float = 0.0
     z1: float = 0.0
     levels: list = field(default_factory=list)  # (z, text)
+    shade: list = field(default_factory=list)  # (polygon, part kind, depth from the viewer, rgba): for a rendered view
 
 
 def _project(points: np.ndarray, d: tuple, u: tuple) -> np.ndarray:
@@ -104,12 +105,14 @@ def _faces_toward(mesh: trimesh.Trimesh, d: tuple, u: tuple, kind: str, beyond: 
     for grp in merged.values():
         idx = [i for g in grp for i in g[0]]
         poly = grp[0][1] if len(grp) == 1 else unary_union([g[1].buffer(0.05) for g in grp]).buffer(-0.05)
-        out.append((float(np.mean(mesh.triangles_center[idx] @ dv)), poly, kind))
+        nrm = np.mean([g[2] for g in grp], axis=0)
+        out.append((float(np.mean(mesh.triangles_center[idx] @ dv)), poly, kind, tuple(float(c) for c in nrm / (np.linalg.norm(nrm) or 1))))
     return out
 
 
-def _hide(faces: list[tuple[float, Polygon, str]]) -> list[tuple[Polygon, str]]:
-    """Nearest first: each face keeps what nearer faces don't cover. Faces at the same depth go in together."""
+def _hide(faces: list[tuple]) -> list[tuple]:
+    """Nearest first: each face keeps what nearer faces don't cover. Faces at the same depth go in together.
+    faces: (depth, polygon, kind, colour); returns (polygon, kind, depth, colour)."""
     faces.sort(key=lambda f: f[0])
     covered = None
     out = []
@@ -120,11 +123,11 @@ def _hide(faces: list[tuple[float, Polygon, str]]) -> list[tuple[Polygon, str]]:
         while k < len(faces) and faces[k][0] - depth < 1.0:
             group.append(faces[k])
             k += 1
-        for _, poly, kind in group:
+        for dep, poly, kind, colour in group:
             vis = poly if covered is None else poly.difference(covered)
             for p in polys(vis):
                 if p.area > MIN_AREA:
-                    out.append((p, kind))
+                    out.append((p, kind, dep, colour))
         layer = unary_union([g[1] for g in group])
         covered = layer if covered is None else covered.union(layer)
     return out
@@ -210,18 +213,19 @@ def _view(model, plan: Plan, rules: dict, look: str, title: str, cut_at: float |
             if lo < cut_at - 0.5:  # walls are cut together with their tops, which are parts of their own
                 key = ("wall", part.storey) if part.kind in ("wall", "wall_cut") else (id(part),)
                 to_cut.setdefault(key, ["wall" if key[0] == "wall" else part.kind, []])[1].append(mesh)
-        faces += _faces_toward(mesh, d, u, part.kind, cut_at)
+        faces += [(dep, poly, kind, (part.rgba, nrm)) for dep, poly, kind, nrm in _faces_toward(mesh, d, u, part.kind, cut_at)]
     for kind, meshes in to_cut.values():
         region = _cut_region(trimesh.util.concatenate(meshes) if len(meshes) > 1 else meshes[0], dv, cut_at, d, u)
         if region is not None:
             cut.append((region, kind))
     if cut:  # what is cut is nearest of all, and hides what is beyond it
-        faces += [(-1e9, p, "cut") for p, _ in cut]
+        faces += [(-1e9, p, "cut", None) for p, _ in cut]
     v = View(title, look, cut_at is not None)
-    v.faces = [(p, k) for p, k in _hide(faces) if k != "cut"]
+    v.shade = [f for f in _hide(faces) if f[1] != "cut"]
     if cut_at is None:  # an elevation stops at the ground
         above = box(-1e7, -plinth(rules), 1e7, 1e6)
-        v.faces = [(q, k) for p, k in v.faces for q in polys(p.intersection(above)) if q.area > MIN_AREA]
+        v.shade = [(q, k, dep, c) for p, k, dep, c in v.shade for q in polys(p.intersection(above)) if q.area > MIN_AREA]
+    v.faces = [(p, k) for p, k, _, _ in v.shade]
     v.cut = [(p, k) for p, k in cut]
     allp = [p for p, _ in v.faces] + [p for p, _ in v.cut]
     if allp:
@@ -312,7 +316,94 @@ def height_chains(plan: Plan, rules: dict, v: View, x: float):
     return out
 
 
-def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
+SHADOW_RGB = (52, 56, 70)
+SHADOW_ALPHA = 0.45  # how much of what's behind a shadow still shows (DXF transparency)
+TONE_TINT = 0.18  # how far each material's colour is lifted toward white, for a soft drawing
+TONE_DEPTH = 0.22  # the furthest faces this much darker than the nearest
+
+
+def _square_on(colour, look) -> bool:
+    """Whether a face is square to the viewer (a wall, a fascia), not a slope or a face seen at an angle."""
+    d, _ = LOOK[look]
+    n = colour[1] if colour else (0, 0, 1)
+    return -(n[0] * d[0] + n[1] * d[1]) > 0.98
+
+
+def _sweep(poly: Polygon, dx: float, dz: float):
+    """Everything a shape passes over slid by (dx, dz): the shadow of a solid that reaches back that far."""
+    from shapely.affinity import translate
+
+    parts = [poly, translate(poly, dx, dz)]
+    for ring in [poly.exterior, *poly.interiors]:
+        cs = list(ring.coords)
+        for a, b in zip(cs, cs[1:]):
+            q = Polygon([a, b, (b[0] + dx, b[1] + dz), (a[0] + dx, a[1] + dz)])
+            if q.area > 1:
+                parts.append(q)
+    return unary_union(parts)
+
+
+def cast_shadows(shade: list[tuple], look: str, ratio: float = 1.0) -> list[Polygon]:
+    """Shadows on an elevation by the draughtsman's convention: light from over the viewer's left shoulder at 45°,
+    so whatever stands proud of a face by d throws a shadow d to the right and d * ratio down on it: the sweep of
+    its outline that far, as the solid behind it (an eave's soffit, a chajja, a window's reveal) reaches back to
+    the face. Faces are (polygon, kind, depth, colour) from the viewer. Only faces square to the viewer cast and
+    take shadows: a slope has no one depth (its tone shows its light instead)."""
+    by_depth: dict[float, list[Polygon]] = {}
+    for p, kind, dep, colour in shade:
+        if kind != "glass" and _square_on(colour, look):  # glass casts no shadow of its own (its frame and reveals do)
+            by_depth.setdefault(round(dep, -1), []).append(p)
+    levels = sorted((d, unary_union(ps)) for d, ps in by_depth.items())
+    out = []
+    for p, kind, dep, colour in shade:
+        if not _square_on(colour, look):
+            continue
+        hits = []
+        for d, caster in levels:
+            gap = dep - d
+            if gap < 15:
+                break  # nearer faces only (sorted, so the rest are level with this face or behind it)
+            moved = _sweep(caster, gap, -gap * ratio) if caster.geom_type == "Polygon" else \
+                unary_union([_sweep(c, gap, -gap * ratio) for c in polys(caster)])
+            if moved.bounds[0] > p.bounds[2] or moved.bounds[2] < p.bounds[0] or moved.bounds[1] > p.bounds[3] or moved.bounds[3] < p.bounds[1]:
+                continue
+            hit = moved.intersection(p)
+            if not hit.is_empty and hit.area > MIN_AREA:
+                hits.append(hit)
+        if hits:
+            out += [q for q in polys(unary_union(hits)) if q.area > MIN_AREA]
+    return out
+
+
+def _tone(colour, depth: float, near: float, far: float, look: str) -> tuple[int, int, int]:
+    """A face's fill: its material's colour lifted toward white, lit by the 45° light over the viewer's left
+    shoulder by its angle to it (so a hip's two slopes differ), and darker the further back it is."""
+    rgba, n = colour if colour else ((200, 200, 200, 255), (0, 0, 1))
+    r, g, b = rgba[:3]
+    d, u = LOOK[look]
+    lx, ly, lz = -u[0] - d[0], -u[1] - d[1], 1.0  # toward the light: left, behind the viewer, up
+    ln = math.sqrt(lx * lx + ly * ly + lz * lz)
+    facing = -(n[0] * d[0] + n[1] * d[1])  # a wall square to the viewer: 1
+    lit = max(0.0, (n[0] * lx + n[1] * ly + n[2] * lz) / ln)
+    ref = 1 / math.sqrt(3)  # a face square to the viewer, in this light
+    light = 1.0 if facing > 0.98 else min(1.12, 0.72 + 0.4 * lit / ref)
+    lift = [c + (255 - c) * TONE_TINT for c in (r, g, b)]
+    k = light * (1.0 - TONE_DEPTH * ((depth - near) / (far - near) if far > near else 0.0))
+    return tuple(int(max(0, min(255, c * k))) for c in lift)
+
+
+def _fill(msp, poly: Polygon, layer: str, rgb, dx: float, alpha: float | None = None) -> None:
+    h = msp.add_hatch(color=256, dxfattribs={"layer": layer})
+    h.rgb = rgb
+    if alpha is not None:
+        h.transparency = alpha
+    for k, ring in enumerate([poly.exterior, *poly.interiors]):
+        h.paths.add_polyline_path([(px + dx, pz) for px, pz in list(ring.coords)[:-1]], is_closed=True, flags=1 if k == 0 else 0)
+
+
+def build_views_dxf(plan: Plan, rules: dict, which: list[str], style: str = "line"):
+    """The views side by side. style 'render': each face filled in its material's colour, darker with depth
+    (layer A-ELEV-TONE), with cast shadows (A-ELEV-SHAD), under the line work."""
     from .export import _dimstyle, _draw_chain, _setup_layers
 
     doc = ezdxf.new("R2018", setup=True, units=units.MM)
@@ -322,11 +413,12 @@ def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
     doc.header["$LTSCALE"] = 5 * scale
     msp = doc.modelspace()
     L = _setup_layers(doc, rules)
-    style = doc.styles.add("PLAN", font=rules["text"]["font"])
-    style.dxf.height = 0
+    text_style = doc.styles.add("PLAN", font=rules["text"]["font"])
+    text_style.dxf.height = 0
     _dimstyle(doc, rules)
     lay = {"line": ("A-ELEV", 7, 25), "far": ("A-ELEV-FAR", 8, 13), "glass": ("A-ELEV-GLAZ", 5, 18), "cut": ("A-SECT-CUT", 7, 50),
-           "ground": ("A-ELEV-GRND", 7, 70), "level": ("A-ELEV-LEVL", 3, 18)}
+           "ground": ("A-ELEV-GRND", 7, 70), "level": ("A-ELEV-LEVL", 3, 18),
+           "tone": ("A-ELEV-TONE", 9, 0), "shadow": ("A-ELEV-SHAD", 250, 0)}
     for name, color, lw in lay.values():
         doc.layers.add(name, color=color, lineweight=lw)
     th = rules["text"]["title_height_mm"] * scale
@@ -340,11 +432,20 @@ def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
             pad = 1500
             x += width + pad * 2 + small * 40 + DIMS_ROOM * scale
             continue
+        render = style == "render" and v.shade
+        if render:  # tones first, shadows over them, the lines on top
+            near = min(dep for _, _, dep, _ in v.shade)
+            far = max(dep for _, _, dep, _ in v.shade)
+            for poly, kind, dep, colour in v.shade:
+                rgb = (150, 178, 200) if kind == "glass" else _tone(colour, dep, near, far, v.look)
+                _fill(msp, poly, lay["tone"][0], rgb, dx)
+            for poly in cast_shadows(v.shade, v.look):
+                _fill(msp, poly, lay["shadow"][0], SHADOW_RGB, dx, SHADOW_ALPHA)
         for poly, kind in v.faces:
             layer = lay["glass"][0] if kind == "glass" else lay["line"][0]
             for ring in [poly.exterior, *poly.interiors]:
                 msp.add_lwpolyline([(px + dx, pz) for px, pz in ring.coords], close=True, dxfattribs={"layer": layer})
-            if kind == "glass":
+            if kind == "glass" and not render:
                 h = msp.add_hatch(color=254, dxfattribs={"layer": layer})
                 for k, ring in enumerate([poly.exterior, *poly.interiors]):
                     h.paths.add_polyline_path([(px + dx, pz) for px, pz in list(ring.coords)[:-1]], is_closed=True, flags=1 if k == 0 else 0)
@@ -378,7 +479,7 @@ def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
     return doc
 
 
-def render_views_png(plan: Plan, rules: dict, which: list[str], path, dpi: int = 110):
+def render_views_png(plan: Plan, rules: dict, which: list[str], path, dpi: int = 110, style: str = "line"):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -387,6 +488,6 @@ def render_views_png(plan: Plan, rules: dict, which: list[str], path, dpi: int =
     from .export import _ensure_fonts
 
     _ensure_fonts()
-    doc = build_views_dxf(plan, rules, which)
+    doc = build_views_dxf(plan, rules, which, style)
     mpl_draw.qsave(doc.modelspace(), str(path), bg="#FFFFFF", dpi=dpi, size_inches=(14, 8 if len(which) <= 2 else 6))
     return path

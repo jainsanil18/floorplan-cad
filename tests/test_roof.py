@@ -114,3 +114,34 @@ def test_roof_in_drawings_ifc_and_checks(studio, tmp_path):
     assert S.plan.roof is None and roof_geom(S.plan, S.rules) is None
     with pytest.raises(Exception, match="flat"):
         server.preview(view="roof")
+
+
+def test_rendered_elevation_tones_and_shadows(studio):
+    import ezdxf
+
+    from floorplan import server
+    from floorplan.views import cast_shadows, views
+
+    S = _rect(server)
+    server.add_element(kind="chajja", at="windows")
+    server.set_roof(kind="hip", pitch_deg=27, overhang_mm=600)
+    v = views(S.plan, S.rules, ["south"])[0]
+    shadows = cast_shadows(v.shade, v.look)
+    # the eaves throw a band as deep as the overhang (light at 45°) right along the wall under them
+    g = roof_geom(S.plan, S.rules)
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+
+    line = LineString([(-2000, g.eave_z - 300), (12000, g.eave_z - 300)])  # 300 mm below the eaves
+    assert unary_union(shadows).intersection(line).length > 8500  # shaded nearly all along the 9.2 m front
+    f = _j(server.export(view="south", style="render", force=True))["file"]
+    assert f.endswith("-render.dxf")
+    doc = ezdxf.readfile(f)
+    hatches = [e for e in doc.modelspace().query("HATCH")]
+    tone = [h for h in hatches if h.dxf.layer == "A-ELEV-TONE"]
+    shade = [h for h in hatches if h.dxf.layer == "A-ELEV-SHAD"]
+    assert tone and shade and all(h.transparency > 0.3 for h in shade)
+    roof_tones = {h.rgb for h in tone if h.rgb and h.rgb[0] > h.rgb[2] + 30}  # the tiles: reddish
+    assert len(roof_tones) >= 2  # the hip's slopes lit differently
+    with pytest.raises(Exception, match="render"):
+        server.export(style="render")  # a plan isn't rendered

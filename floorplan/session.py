@@ -888,18 +888,31 @@ class PlanSession:
             return [c.label for c in self.plan.sections]
         return [w.strip() for w in view.split(",") if w.strip()]
 
-    def preview(self, path: str | None = None, dpi: int = 110, view: str | None = None) -> Path:
+    @staticmethod
+    def _style(style: str | None, view: str | None) -> str:
+        s = (style or "line").lower()
+        if s not in ("line", "render"):
+            raise ValueError("style is line (the usual drawing) or render (elevations and sections in colour, with shadows)")
+        if s == "render" and (not view or view.lower() == "plan"):
+            raise ValueError("style='render' is for elevations, sections and the roof plan: give view= (south, elevations, A ...)")
+        return s
+
+    def preview(self, path: str | None = None, dpi: int = 110, view: str | None = None, style: str | None = None) -> Path:
+        style = self._style(style, view)
         if view and view.lower() != "plan":
             from .views import render_views_png
 
             which = self._views(view)
-            p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-{_slug(view.replace(',', ' '))}.png"
+            tag = "" if style == "line" else "-render"
+            p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-{_slug(view.replace(',', ' '))}{tag}.png"
             p.parent.mkdir(parents=True, exist_ok=True)
-            return Path(render_views_png(self.plan, self.rules, which, p, dpi=dpi))
+            return Path(render_views_png(self.plan, self.rules, which, p, dpi=dpi, style=style))
         p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}.png"
         return render_png(self.plan, self.rules, p, dpi=dpi)
 
-    def export(self, path: str | None = None, fmt: str = "dxf", force: bool = False, view: str | None = None) -> dict:
+    def export(self, path: str | None = None, fmt: str = "dxf", force: bool = False, view: str | None = None,
+               style: str | None = None) -> dict:
+        style = self._style(style, view)
         s = self.check()
         if not s["ok"] and not force:
             return {"exported": False, "reason": f"{s['error_count']} rule errors; fix them or pass force=true", "errors": s["errors"]}
@@ -909,9 +922,10 @@ class PlanSession:
 
             if fmt != "dxf":
                 raise ValueError("elevations and sections export as DXF")
-            p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-{_slug(view.replace(',', ' '))}.dxf"
+            tag = "" if style == "line" else "-render"
+            p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-{_slug(view.replace(',', ' '))}{tag}.dxf"
             p.parent.mkdir(parents=True, exist_ok=True)
-            build_views_dxf(self.plan, self.rules, self._views(view)).saveas(p)
+            build_views_dxf(self.plan, self.rules, self._views(view), style).saveas(p)
             self._autosave()
             return {"exported": True, "file": str(p), "forced_with_errors": (not s["ok"]), "warnings": s["warnings"]}
         p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}.{fmt}"
