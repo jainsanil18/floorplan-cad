@@ -30,6 +30,9 @@ A room is a rectangle measured on WALL CENTRELINES. Rooms should tile the footpr
 a shared edge becomes an interior wall, an unshared edge becomes an exterior wall. Walls are
 never drawn by hand. Clear (carpet) sizes are smaller than centreline sizes by half the wall
 thickness on each side, and the rules apply to clear sizes.
+A room of any other shape takes outline=[[x, y], [x, y, bulge], ...] instead of x/y/width/depth: slanting walls,
+and a bulge (0 straight, 1 a half circle, positive outwards) for a curved one. Its windows go on a compass side
+(N, NE ... NW) or edge:<n>; doors need a straight wall.
 
 Work in this order:
 1. get_rules: read the limits (min areas, widths, window ratio, door widths, forbidden adjacencies).
@@ -71,7 +74,9 @@ spacing, in one room, supported, span). Kinds the built-ins don't cover (a 300x6
 plinth beam, a custom symbol): define_element_kind, as data.
 
 Drawings beyond the plan: schedule (door, window and element schedules, quantities; csv=true for files);
-add_section(through='Stair') then preview(view='A'); preview/export(view='elevations'). Door and window ids are
+add_section(through='Stair') then preview(view='A'); preview/export(view='elevations'), style='render' for
+colour and shadows. set_roof for a gable, hip or shed roof (view='roof' draws its plan); sun_study(latitude,
+longitude, date, times) for the shadows by the hour. Door and window ids are
 written on the plan to match the schedules. With a plot, the rules' site section (setbacks, max_fsi,
 max_coverage_pct, max_height_mm) is checked, and get_plan returns the FSI and coverage.
 
@@ -915,7 +920,8 @@ def validate() -> str:
 
 
 VIEW = ("What to draw: plan (the floor plans), elevations (all four sides), south, north, east or west (one side, "
-        "seen from outside), sections (every section added with add_section), a section's letter (A), or several "
+        "seen from outside), sections (every section added with add_section), a section's letter (A), roof (the "
+        "roof plan, after set_roof), or several "
         "of these joined by commas ('south,A').")
 
 
