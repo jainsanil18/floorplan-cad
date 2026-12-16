@@ -20,8 +20,9 @@ from shapely.ops import unary_union
 
 import numpy as np
 
+from ..lines import band, frame
 from ..model import (
-    Element, Plan, Window, all_openings, clear_poly, door_height, elevation, floor_to_floor, plinth, side_thickness,
+    INSIDE, Element, Plan, Window, all_openings, clear_poly, door_height, elevation, floor_to_floor, plinth, side_thickness,
     storey_count, storey_plan, wall_height, window_span,
 )
 from .kinds import kind_info
@@ -74,57 +75,69 @@ def _point(g: ElementGeom, H: float, up: float) -> None:
     g.solids.append((g.poly, z0, z0 + float(h) if h else up))
 
 
+class _Line:
+    """A wall line for an element on a room's side (lines.py: orient, coord, angle)."""
+
+    def __init__(self, orient: str, coord: float, angle: float = 0.0):
+        self.orient, self.coord, self.angle = orient, coord, angle
+
+
 def _wall_host(sub: Plan, rules: dict, el: Element, info: dict):
-    """(orient, coord, start, end, outward (dx, dy), wall thickness, z of the reference) for a wall element."""
+    """(wall line, start, end along it, outward: +1 or -1 along the line's n, wall thickness, z of the reference)
+    for a wall element: a chajja or a sill over a door or window, or one along a room's side."""
     if el.over:
         ops, _ = all_openings(sub)
-        o = next((o for o in ops if o.id.lower() == el.over.lower()), None)
-        if o is None:
+        pcs = [o for o in ops if o.id.lower() == el.over.lower()]
+        if not pcs:
             raise ValueError(f"no door or window {el.over!r} on this storey")
+        o = pcs[len(pcs) // 2]  # round a curve: on its middle pane
         item = o.item
         room = sub.room(item.room if isinstance(item, Window) else item.room_a)
-        side = None
-        for sd in ("N", "S", "E", "W"):
-            oo, c, a, b = room.edge(sd, getattr(item, "part", 0))
-            if oo == o.orient and abs(c - o.coord) < 1:
-                side = sd
-                break
-        if side is None:  # an inside door on a wall of room_a that isn't one of its main sides: use the room's centre
-            cx, cy = room.poly().centroid.coords[0]
-            side = ("N" if cy < o.coord else "S") if o.orient == "H" else ("E" if cx < o.coord else "W")
-        t = side_thickness(sub, room, side, rules) or rules["walls"]["exterior_mm"]
+        sd = item.side if item.side and item.side.upper() in OUTWARD and not room.outline else "N"
+        t = side_thickness(sub, room, sd, rules) or rules["walls"]["exterior_mm"]
         over = float(info["overhang"])
         mid = (o.start + o.end) / 2
-        length = float(el.length) if el.length else (o.end - o.start) + 2 * over
+        length = float(el.length) if el.length else sum(p.end - p.start for p in pcs) + 2 * over
         if isinstance(item, Window):
             sill, head = window_span(item, rules)
         else:
             sill, head = 0.0, door_height(item, rules)
         ref = {"floor": 0.0, "head": head, "sill": sill}[info["z_ref"]]
-        return o.orient, o.coord, mid - length / 2, mid + length / 2, OUTWARD[side], t, ref
+        return o, mid - length / 2, mid + length / 2, -o.into, t, ref  # outward: away from the room
     if not el.room or not el.side:
         raise ValueError("a wall element needs over (a door or window id) or room and side")
     room = sub.room(el.room)
-    o, c, a, b = room.edge(el.side.upper(), el.part)
-    t = side_thickness(sub, room, el.side.upper(), rules) or rules["walls"]["exterior_mm"]
+    side = el.side.upper()
+    if room.outline:
+        from ..lines import classify
+        from ..model import _outline_wall
+
+        facets = _outline_wall(room, side)
+        p, q = facets[len(facets) // 2]
+        o, ang, c, sp, sq = classify(p, q)
+        line, a, b = _Line(o, c, ang), min(sp, sq), max(sp, sq)
+        (_, _), (nx, ny) = frame(o, ang)
+        out = -1 if (-(q[1] - p[1])) * nx + (q[0] - p[0]) * ny > 0 else 1  # the room is on the left of p -> q
+    else:
+        o, c, a, b = room.edge(side, el.part)
+        line, out = _Line(o, c), -INSIDE[side]
+    t = side_thickness(sub, room, side if side in OUTWARD else "N", rules) or rules["walls"]["exterior_mm"]
     full = b - a
     length = min(float(el.length), full) if el.length else full
     mid = a + full * float(el.position)
     mid = min(max(mid, a + length / 2), b - length / 2)
     ref = {"floor": 0.0, "head": float(rules["model3d"]["door_height_mm"]),  # no opening: the usual door head and sill
            "sill": float(rules["model3d"]["window_sill_mm"])}[info["z_ref"]]
-    return o, c, mid - length / 2, mid + length / 2, OUTWARD[el.side.upper()], t, ref
+    return line, mid - length / 2, mid + length / 2, out, t, ref
 
 
 def _wall(g: ElementGeom, sub: Plan, rules: dict) -> None:
     el, info = g.el, g.info
-    orient, coord, a, b, (dx, dy), t, ref = _wall_host(sub, rules, el, info)
+    line, a, b, out, t, ref = _wall_host(sub, rules, el, info)
     sign = 1 if info["face"] == "outside" else -1
-    k = dx + dy  # +1 or -1 along the wall's normal
-    near = coord + sign * k * t / 2
-    far = near + sign * k * float(el.d or info["d"])
-    lo, hi = sorted((near, far))
-    g.poly = box(a, lo, b, hi) if orient == "H" else box(lo, a, hi, b)
+    near = sign * out * t / 2
+    far = near + sign * out * float(el.d or info["d"])
+    g.poly = band(line, a, b, near, far)
     z0 = ref + float(info["z"])
     g.solids.append((g.poly, z0, z0 + float(el.h or info["h"])))
     g.length = b - a

@@ -10,14 +10,16 @@ import ezdxf
 from ezdxf import units
 from shapely.ops import unary_union
 
+from .geometry2d import _into as door_into
 from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
+from .lines import at as line_at
 from .model import (
-    Plan, Window, elevation, level_text, clear_area_m2, clear_rect, clear_size, footprint, room_type_rules, storey_count, storey_name, storey_plan,
+    Plan, Window, elevation, level_text, clear_area_m2, clear_rect, clear_size, footprint, label_point, room_type_rules, storey_count, storey_name, storey_plan,
     window_span,
 )
 from .elements.geom import geoms, joined, placed
 from .elements.point import grid_lines
-from .dims import inside_chains, level_tags, max_reach, outside_chains, own_chains, reach
+from .dims import inside_chains, level_tags, max_reach, outside_chains, own_chains, reach, slant_chains
 from .furniture import plan_lines
 from .site import setback_by_side
 from .site import summary as site_summary
@@ -248,18 +250,12 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
                 if item.style in ("casement", "french") and o.end - o.start > 900:
                     lines.append(((mid, -t / 2), (mid, t / 2)))  # a mullion between two sashes
             for (a0, f0), (a1, f1) in lines:
-                if o.orient == "H":
-                    msp.add_line((a0, o.coord + f0), (a1, o.coord + f1), dxfattribs=att)
-                else:
-                    msp.add_line((o.coord + f0, a0), (o.coord + f1, a1), dxfattribs=att)
+                msp.add_line(line_at(o, a0, f0), line_at(o, a1, f1), dxfattribs=att)
             continue
 
         if item.kind == "opening":
             for off in (-t / 2, t / 2):
-                if o.orient == "H":
-                    msp.add_line((o.start, o.coord + off), (o.end, o.coord + off), dxfattribs={"layer": L["doors"], "linetype": "DASHED"})
-                else:
-                    msp.add_line((o.coord + off, o.start), (o.coord + off, o.end), dxfattribs={"layer": L["doors"], "linetype": "DASHED"})
+                msp.add_line(line_at(o, o.start, off), line_at(o, o.end, off), dxfattribs={"layer": L["doors"], "linetype": "DASHED"})
             continue
 
         if item.style == "sliding":
@@ -306,7 +302,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         fit_h = (y2 - y1) * 0.8 / max(len(lines) * 1.4, 1)
         h = max(min(h, fit_w, fit_h), base_h * 0.5)
         mt = msp.add_mtext(text.replace("\n", "\\P"), dxfattribs={"layer": L["labels"], "style": "PLAN", "char_height": h})
-        mt.set_location(((x1 + x2) / 2, (y1 + y2) / 2), attachment_point=5)
+        mt.set_location(label_point(plan, r, rules), attachment_point=5)
 
     # --- dimensions -------------------------------------------------------------
     fp = footprint(plan)
@@ -318,7 +314,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         for side_chains in chains.values():
             for c in side_chains:
                 _draw_chain(msp, c, L, rules)
-        for c in inside_chains(plan, rules):
+        for c in inside_chains(plan, rules) + slant_chains(plan, rules):
             _draw_chain(msp, c, L, rules)
         for c in own_chains(whole, rules, storey):
             _draw_chain(msp, c, L, rules)
@@ -362,19 +358,17 @@ def _draw_opening_tags(msp, plan: Plan, geo, L: dict, rules: dict) -> None:
     scale = rules["drawing"]["scale"]
     th = 2.0 * scale
     for o in geo.openings:
+        if o.piece != o.pieces // 2:
+            continue  # a window round a curve: one tag, by its middle piece
         item, t = o.item, geo.thickness[o.id]
         mid = (o.start + o.end) / 2
         if isinstance(item, Window):
-            sign = {"N": 1, "E": 1, "S": -1, "W": -1}[item.side.upper()]
+            sign = -o.into  # outside the room
         else:
-            into = plan.room(item.swing_into or item.room_a) if plan.has_room(item.swing_into or item.room_a) else None
-            if into is None:
+            if not plan.has_room(item.swing_into or item.room_a):
                 continue
-            cx, cy = into.poly().centroid.coords[0]
-            here = cy if o.orient == "H" else cx
-            sign = -1 if here > o.coord else 1  # away from the room the leaf swings into
-        off = o.coord + sign * (t / 2 + th * 0.9)
-        at = (mid, off) if o.orient == "H" else (off, mid)
+            sign = -door_into(plan, o)  # away from the room the leaf swings into
+        at = line_at(o, mid, sign * (t / 2 + th * 0.9))
         mt = msp.add_mtext(item.id, dxfattribs={"layer": L["doors"] if not isinstance(item, Window) else L["windows"], "style": "PLAN", "char_height": th})
         mt.set_location(at, attachment_point=5)
 
@@ -416,6 +410,18 @@ def _draw_chain(msp, c, L: dict, rules: dict) -> None:
     sides of the span's middle, so neighbouring short spans don't overprint."""
     scale = rules["drawing"]["scale"]
     th = rules["dimensions"]["text_height_mm"] * scale
+    if c.angle == -2:  # the radius of a curved wall, from its centre out through the wall's middle
+        (cx, cy), (rad, ang) = c.pts
+        scale = rules["drawing"]["scale"]
+        a = math.radians(ang)
+        ux, uy = math.cos(a), math.sin(a)
+        p0 = (cx + ux * (rad + rules["walls"]["exterior_mm"] / 2 + 1.5 * scale), cy + uy * (rad + rules["walls"]["exterior_mm"] / 2 + 1.5 * scale))
+        p1 = (p0[0] + ux * 6 * scale, p0[1] + uy * 6 * scale)
+        msp.add_line(p0, p1, dxfattribs={"layer": L["dims"]})  # a leader out from the curve's middle, square to it
+        txt = "R " + (ftin(rad) if feet(rules) else f"{rad:.0f}")
+        mt = msp.add_mtext(txt, dxfattribs={"layer": L["dims"], "style": "PLAN", "char_height": rules["dimensions"]["text_height_mm"] * scale})
+        mt.set_location((p1[0] + ux * th * 0.6, p1[1] + uy * th * 0.6), attachment_point=5)
+        return
     if c.angle == -1:  # an aligned dimension: the straight distance between two points
         (ax, ay), (bx, by) = c.pts
         d = msp.add_aligned_dim(p1=(ax, ay), p2=(bx, by), distance=c.line, dimstyle="PLAN", dxfattribs={"layer": L["dims"]},

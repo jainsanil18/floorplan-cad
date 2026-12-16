@@ -28,6 +28,7 @@ from ifcopenshell.util.shape_builder import ShapeBuilder
 from shapely.ops import unary_union
 
 from .geometry2d import polys, seg_at, wall_geometry
+from .lines import frame
 from .model import (
     Door, Plan, Window, clear_area_m2, clear_poly, clear_rect, door_height, elevation, room_type_rules, storey_count, storey_name,
     storey_plan, wall_height, wall_thickness, window_span,
@@ -40,15 +41,20 @@ from .stairs import TREAD_MM, stair_geoms
 M = 0.001  # the IFC file works in metres
 
 
-def _placement(orient: str, along: float, coord: float, z: float) -> np.ndarray:
-    """Local x runs along the wall (east for 'H' walls, north for 'V' walls)."""
+def _placement(orient: str, along: float, coord: float, z: float, angle: float = 0.0) -> np.ndarray:
+    """Local x runs along the wall (east for 'H' walls, north for 'V' walls, at its angle for 'A' walls)."""
     m = np.eye(4)
     if orient == "H":
         m[:3, 3] = (along * M, coord * M, z * M)
-    else:
+    elif orient == "V":
         m[:3, 0] = (0, 1, 0)
         m[:3, 1] = (-1, 0, 0)
         m[:3, 3] = (coord * M, along * M, z * M)
+    else:
+        (ux, uy), (nx, ny) = frame("A", angle)
+        m[:3, 0] = (ux, uy, 0)
+        m[:3, 1] = (nx, ny, 0)
+        m[:3, 3] = ((along * ux + coord * nx) * M, (along * uy + coord * ny) * M, z * M)
     return m
 
 
@@ -118,7 +124,7 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             t = wall_thickness(s, rules, sub)
             name = f"{'Exterior' if s.exterior else 'Interior'} wall {i + 1} ({' / '.join(s.rooms)})"
             w = api.root.create_entity(f, ifc_class="IfcWall", name=name, predefined_type="SOLIDWALL" if s.exterior else "PARTITIONING")
-            boxed(w, s.end - s.start + t, H, t, -t / 2, _placement(s.orient, s.start - t / 2, s.coord, E), wall_style)
+            boxed(w, s.end - s.start + t, H, t, -t / 2, _placement(s.orient, s.start - t / 2, s.coord, E, s.angle), wall_style)
             api.spatial.assign_container(f, products=[w], relating_structure=storey)
             pset = api.pset.add_pset(f, product=w, name="Pset_WallCommon")
             api.pset.edit_pset(f, pset=pset, properties={"IsExternal": s.exterior, "LoadBearing": s.exterior})
@@ -126,7 +132,7 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
 
         # --- openings, filled by doors and windows
         for o in geo.openings:
-            s = seg_at(geo.segs, o.orient, o.coord, (o.start + o.end) / 2)
+            s = seg_at(geo.segs, o.orient, o.coord, (o.start + o.end) / 2, o.angle)
             if s is None:
                 continue
             wall, t = ifc_walls[id(s)]
@@ -139,16 +145,18 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
                 z0, h = 0, door_height(o.item, rules)
 
             opening = api.root.create_entity(f, ifc_class="IfcOpeningElement", name=f"Opening {o.id}")
-            boxed(opening, width, h, t + 20, -(t + 20) / 2, _placement(o.orient, o.start, o.coord, E + z0), None)
+            boxed(opening, width, h, t + 20, -(t + 20) / 2, _placement(o.orient, o.start, o.coord, E + z0, o.angle), None)
             api.feature.add_feature(f, feature=opening, element=wall)
 
             if isinstance(o.item, Door) and o.item.kind == "opening":
                 continue
             cls = "IfcWindow" if is_window else "IfcDoor"
             label = f"Window {o.id} ({o.item.room})" if is_window else f"Door {o.id} ({o.item.room_a} - {o.item.room_b})"
+            if o.pieces > 1:  # a window round a curved wall: one straight pane per facet
+                label += f" pane {o.piece + 1} of {o.pieces}"
             el = api.root.create_entity(f, ifc_class=cls, name=label)
             thick = 12 if is_window else 40
-            boxed(el, width, h, thick, -thick / 2, _placement(o.orient, o.start, o.coord, E + z0), glass_style if is_window else door_style)
+            boxed(el, width, h, thick, -thick / 2, _placement(o.orient, o.start, o.coord, E + z0, o.angle), glass_style if is_window else door_style)
             el.OverallWidth = width * M
             el.OverallHeight = h * M
             try:  # IFC4: how it opens
@@ -170,8 +178,8 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             fill = room_type_rules(rules, r.type).get("fill", [230, 230, 230])
             sp = api.root.create_entity(f, ifc_class="IfcSpace", name=r.name)
             sp.LongName = r.type.title()
-            shape = clear_poly(plan, r, rules) if r.parts else None
-            if shape is not None and shape.geom_type == "Polygon":  # an L- or T-shaped room: its own outline, extruded
+            shape = clear_poly(plan, r, rules) if r.parts or r.outline else None
+            if shape is not None and shape.geom_type == "Polygon":  # an L- or T-shaped room, or any outline: its own, extruded
                 rep = api.geometry.add_slab_representation(f, context=body, depth=H * M,
                                                             polyline=[(x * M, y * M) for x, y in list(shape.exterior.coords)[:-1]])
                 api.geometry.assign_representation(f, product=sp, representation=rep)

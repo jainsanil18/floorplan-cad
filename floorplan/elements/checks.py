@@ -64,7 +64,7 @@ def element_issues(plan: Plan, rules: dict) -> list[tuple[str, str, str, str]]:
         gs = placed(all_gs)
         building = buildings[s]
         geo = wall_geometry(sub, rules)
-        gaps = [(o.id, geo.opening_box(o)) for o in geo.openings]
+        gaps = [(o.id, geo.opening_box(o)) for o in geo.openings if o.piece == 0]
         wells = [g.footprint for g in stairs if g.storey in (s, s - 1)]
         below = [g.poly for g in placed(geoms(plan, rules, s - 1)) if g.info["bucket"] == "point" and g.info["checks"]["stacked"]] if s else []
         supports = unary_union([geo.solid] + [g.poly for g in gs if g.info["bucket"] == "point"])

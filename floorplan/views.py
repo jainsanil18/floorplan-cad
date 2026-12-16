@@ -9,6 +9,8 @@ titles."""
 
 from __future__ import annotations
 
+import math
+
 import logging
 from dataclasses import dataclass, field
 
@@ -33,6 +35,7 @@ CUT_FILLED = {"wall", "plinth", "wall_cut", "slab", "column", "element", "stair"
 MIN_AREA = 50.0  # mm²: slivers left over by the hidden-face pass are dropped
 SITE_MM = 1500.0  # elements further than this outside the building's footprint are site works, not in elevations
 
+SMOOTH_DEG = 15.0  # facets meeting at less than this read as one curved surface in elevations and sections
 
 @dataclass
 class View:
@@ -69,12 +72,36 @@ def _faces_toward(mesh: trimesh.Trimesh, d: tuple, u: tuple, kind: str, beyond: 
     groups: dict[tuple, list[int]] = {}
     for i, key in zip(facing, map(tuple, keys)):
         groups.setdefault(key, []).append(i)
-    out = []
+    planes = []
     for idx in groups.values():
         tris = [Polygon(_project(mesh.vertices[mesh.faces[i]], d, u)) for i in idx]
         poly = unary_union([t for t in tris if t.area > 1e-6])
-        if poly.is_empty:
-            continue
+        if not poly.is_empty:
+            planes.append((idx, poly, normals[idx[0]]))
+    # a curved wall is many flat facets: planes that meet at a shallow angle along an edge are one smooth surface
+    # (drawn without a line at each facet), while a corner between walls stays a line
+    parent = list(range(len(planes)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    smooth = math.cos(math.radians(SMOOTH_DEG))
+    for i in range(len(planes)):
+        for j in range(i + 1, len(planes)):
+            ni, nj = planes[i][2], planes[j][2]
+            if 0.9999 > float(ni @ nj) > smooth and planes[i][1].distance(planes[j][1]) < 0.5 and \
+                    planes[i][1].intersection(planes[j][1].buffer(0.5)).length > 1.0:
+                parent[root(i)] = root(j)
+    merged: dict[int, list] = {}
+    for k, pl in enumerate(planes):
+        merged.setdefault(root(k), []).append(pl)
+    out = []
+    for grp in merged.values():
+        idx = [i for g in grp for i in g[0]]
+        poly = grp[0][1] if len(grp) == 1 else unary_union([g[1].buffer(0.05) for g in grp]).buffer(-0.05)
         out.append((float(np.mean(mesh.triangles_center[idx] @ dv)), poly, kind))
     return out
 

@@ -71,7 +71,7 @@ def _faces(plan: Plan, rules: dict):
     """Each outside wall run, with the side it faces: (side, seg, thickness)."""
     out = []
     for seg in wall_segments(plan):
-        if not seg.exterior:
+        if not seg.exterior or seg.orient == "A":  # slanting walls get their own dimensions (slant_chains)
             continue
         room = plan.room(seg.rooms[0])
         mid = (seg.start + seg.end) / 2
@@ -115,7 +115,7 @@ def outside_chains(plan: Plan, rules: dict, grid: dict | None = None) -> dict[st
         for seg, _ in mine:
             walls |= {seg.start, seg.end}
             for other in segs:  # walls running into this face
-                if other.orient != seg.orient and seg.start - EPS <= other.coord <= seg.end + EPS and \
+                if other.orient not in (seg.orient, "A") and seg.start - EPS <= other.coord <= seg.end + EPS and \
                         (abs(other.start - seg.coord) < EPS or abs(other.end - seg.coord) < EPS):
                     walls.add(other.coord)
         walls_at = _uniq(walls)
@@ -144,6 +144,44 @@ def outside_chains(plan: Plan, rules: dict, grid: dict | None = None) -> dict[st
             c.line = edge + sign * off
         if strings:
             out[side] = strings
+    return out
+
+
+def slant_chains(plan: Plan, rules: dict) -> list[Chain]:
+    """Outside walls that aren't square to the grid: an aligned dimension along each slanting wall, outside it,
+    and the radius of each curved one (kind 'radius': pts = (centre, (radius, angle of the leader)))."""
+    import math
+
+    from shapely.ops import unary_union
+
+
+    out: list[Chain] = []
+    scale = rules["drawing"]["scale"]
+    ext = rules["walls"]["exterior_mm"]
+    first = _cfg(rules)["first"] * scale
+    for r in plan.rooms:
+        if not r.outline:
+            continue
+        others = unary_union([o.poly() for o in plan.rooms if o is not r and o.storey == r.storey])
+        for k, facets in r.walls().items():
+            (p, _), (_, q) = facets[0], facets[-1]
+            mx, my = (facets[len(facets) // 2][0][0] + facets[len(facets) // 2][1][0]) / 2, (facets[len(facets) // 2][0][1] + facets[len(facets) // 2][1][1]) / 2
+            fx, fy = facets[len(facets) // 2][1][0] - facets[len(facets) // 2][0][0], facets[len(facets) // 2][1][1] - facets[len(facets) // 2][0][1]
+            fl = math.hypot(fx, fy) or 1.0
+            ox, oy = fy / fl, -fx / fl  # outward: right of anticlockwise travel
+            if not others.is_empty and others.buffer(EPS).contains(Point(mx + ox * 50, my + oy * 50)):
+                continue  # an inside wall
+            if len(facets) == 1:
+                if abs(fx) < EPS or abs(fy) < EPS:
+                    continue  # square to the grid: the strings round the building have it
+                out.append(Chain("slant", -1, [0.0, fl], -(ext / 2 + first), [], None, (p, q)))
+            else:
+                b = float(r.outline[k][2])
+                theta = 4 * math.atan(b)
+                chord = math.dist(p, q)
+                rad = chord / (2 * abs(math.sin(theta / 2)))
+                cx, cy = mx - ox * rad, my - oy * rad  # the centre is inward of the arc's middle by its radius
+                out.append(Chain("radius", -2, [0.0, rad], 0.0, [], None, ((cx, cy), (rad, math.degrees(math.atan2(oy, ox))))))
     return out
 
 

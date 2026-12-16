@@ -141,6 +141,9 @@ class PlanSession:
                 "centreline": {"x": r.x, "y": r.y, "width": r.w, "depth": r.h, "x2": r.x2, "y2": r.y2},
                 **({"parts": [{"part": i + 1, "x": q[0], "y": q[1], "width": q[2], "depth": q[3]} for i, q in enumerate(r.parts)]}
                    if r.parts else {}),
+                **({"outline": r.outline, "walls": [{"edge": f"edge:{k}", "from": r.outline[k][:2], "to": r.outline[(k + 1) % len(r.outline)][:2],
+                                                     **({"curved": True} if len(f) > 1 else {})} for k, f in r.walls().items()]}
+                   if r.outline else {}),
                 "clear_mm": [round(w), round(d)], "clear_area_m2": round(clear_area_m2(p, r, R), 2),
             })
         s = summarize(validate(p, R))
@@ -193,17 +196,41 @@ class PlanSession:
         return out
 
     # ---- rooms ----------------------------------------------------------------
-    def add_room(self, name: str, type: str, x: float, y: float, width: float, depth: float, storey: int | str | None = None) -> dict:
+    def add_room(self, name: str, type: str, x: float | None = None, y: float | None = None, width: float | None = None,
+                 depth: float | None = None, storey: int | str | None = None, outline: list | None = None) -> dict:
         if self.plan.has_room(name):
             raise ValueError(f"a room named {name!r} already exists")
         if name.lower() == OUTSIDE:
             raise ValueError("'outside' is reserved")
+        if outline:
+            r = Room(name, type.lower(), 0.0, 0.0, 0.0, 0.0, self._storey(storey))
+            r.set_outline(outline)
+            self.plan.rooms.append(r)
+            arcs = sum(1 for p in r.outline if len(p) > 2)
+            return self._after_edit(f"added room {name} with a {len(r.outline)}-point outline" + (f", {arcs} edge{'s' if arcs != 1 else ''} curved" if arcs else ""))
+        if None in (x, y, width, depth):
+            raise ValueError("give x, y, width and depth for a rectangular room, or an outline")
         self.plan.rooms.append(Room(name, type.lower(), float(x), float(y), float(width), float(depth), self._storey(storey)))
         return self._after_edit(f"added room {name}")
+
+    def _side(self, room, side: str | None, what: str, straight: bool = False) -> str:
+        """A side of a room: N, S, E or W for a rectangle; for an outline also NE, SE, SW, NW or edge:<n>."""
+        s = (side or "").strip().upper()
+        if room.outline:
+            from .model import _outline_wall
+
+            if len(_outline_wall(room, s)) > 1 and straight:  # raises with the choices if there's no such side
+                raise ValueError(f"{what} needs a straight wall; the {s} wall of {room.name} is curved")
+            return s
+        if s not in SIDES:
+            raise ValueError(f"{what} needs side = N, S, E or W of {room.name}")
+        return s
 
     def extend_room(self, name: str, x: float, y: float, width: float, depth: float) -> dict:
         """Add a rectangle to a room, making it L-, T- or U-shaped: it must share an edge with the room."""
         r = self.plan.room(name)
+        if r.outline:
+            raise ValueError(f"{r.name} has an outline; change its shape with update_room(outline=...)")
         if float(width) <= 0 or float(depth) <= 0:
             raise ValueError("width and depth must be positive")
         from shapely.geometry import box
@@ -237,7 +264,8 @@ class PlanSession:
         return self._after_edit(f"removed part {part} of {r.name}")
 
     def update_room(self, name: str, new_name: str | None = None, type: str | None = None,
-                    x: float | None = None, y: float | None = None, width: float | None = None, depth: float | None = None) -> dict:
+                    x: float | None = None, y: float | None = None, width: float | None = None, depth: float | None = None,
+                    outline: list | None = None) -> dict:
         r = self.plan.room(name)
         dx = float(x) - r.x if x is not None else 0.0
         dy = float(y) - r.y if y is not None else 0.0
@@ -246,6 +274,12 @@ class PlanSession:
                 setattr(r, attr, float(val))
         if dx or dy:  # moving a room moves all of it, its other parts too
             r.parts = [[p[0] + dx, p[1] + dy, p[2], p[3]] for p in r.parts]
+            if r.outline:
+                r.set_outline([[p[0] + dx, p[1] + dy, *p[2:]] for p in r.outline])
+        if outline:
+            r.set_outline(outline)
+        elif r.outline and (width is not None or depth is not None):
+            raise ValueError(f"{r.name} has an outline: give a new outline instead of width and depth")
         if type:
             r.type = type.lower()
         if new_name and new_name != r.name:
@@ -291,8 +325,8 @@ class PlanSession:
         b = OUTSIDE if room_b.lower() == OUTSIDE else self.plan.room(room_b).name
         if kind not in ("door", "opening"):
             raise ValueError("kind must be 'door' or 'opening'")
-        if b == OUTSIDE and (not side or side.upper() not in SIDES):
-            raise ValueError("a door to outside needs side = N, S, E or W of room_a")
+        if b == OUTSIDE:
+            side = self._side(self.plan.room(a), side, "a door to outside", straight=True)
         if hinge not in ("start", "end"):
             raise ValueError("hinge must be 'start' or 'end'")
         width = float(width) if width else door_default_width(self.plan, self.rules, a, b)
@@ -311,8 +345,7 @@ class PlanSession:
         r = self.plan.room(room).name
         if part:
             self.plan.room(room).cell(int(part))  # raises if the room has no such part
-        if side.upper() not in SIDES:
-            raise ValueError("side must be N, S, E or W")
+        side = self._side(self.plan.room(room), side, "a window")
         if style not in WINDOW_STYLES:
             raise ValueError(f"style must be one of {', '.join(WINDOW_STYLES)}")
         if width:
@@ -490,7 +523,7 @@ class PlanSession:
             from .geometry2d import wall_geometry
             from .stairs import stair_geoms
             geo = wall_geometry(sub, self.rules)
-            blocked = [geo.opening_box(o) for o in geo.openings]
+            blocked = [geo.opening_box(o) for o in geo.openings if o.piece == 0]
             blocked += [g.footprint for g in stair_geoms(self.plan, self.rules) if g.storey in (s, s - 1)]
             out = []
             for x, y in EL.place_points(sub, at):
@@ -713,6 +746,8 @@ class PlanSession:
                 self.plan.room(it.room if isinstance(it, Window) else it.room_a).cell(v)  # raises if no such part
             if k == "side":
                 v = v.lower() if isinstance(it, Stair) else v.upper()
+                if isinstance(it, (Door, Window)):
+                    v = self._side(self.plan.room(it.room if isinstance(it, Window) else it.room_a), v, "a side", straight=isinstance(it, Door))
             if k == "direction":
                 v = v.upper()
             if k == "shape":

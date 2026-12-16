@@ -11,6 +11,7 @@ from __future__ import annotations
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
+from ..lines import at, frame
 from ..model import EPS, Element, Plan, wall_segments
 from .kinds import kind_info
 
@@ -59,15 +60,22 @@ def place_points(plan: Plan, mode: str) -> list[tuple[float, float]]:
                     pts.append((round(x, 1), round(y, 1)))
         return sorted(set(pts))
     segs = wall_segments(plan)
-    cands = {(round(s.start if s.orient == "H" else s.coord, 1), round(s.coord if s.orient == "H" else s.start, 1)) for s in segs}
-    cands |= {(round(s.end if s.orient == "H" else s.coord, 1), round(s.coord if s.orient == "H" else s.end, 1)) for s in segs}
+    ends = {}
+    for s in segs:
+        for pos in (s.start, s.end):
+            x, y = at(s, pos)
+            ends.setdefault((round(x, 1), round(y, 1)), None)
     out = []
-    for x, y in cands:
-        hs = [s for s in segs if s.orient == "H" and abs(s.coord - y) < EPS and s.start - EPS <= x <= s.end + EPS]
-        vs = [s for s in segs if s.orient == "V" and abs(s.coord - x) < EPS and s.start - EPS <= y <= s.end + EPS]
-        if not hs or not vs:
+    for x, y in ends:
+        here = []  # the wall lines through this point: where two meet at an angle, it's a corner
+        for s in segs:
+            (ux, uy), (nx, ny) = frame(s.orient, s.angle)
+            pos, off = x * ux + y * uy, x * nx + y * ny - s.coord
+            if abs(off) < EPS and s.start - EPS <= pos <= s.end + EPS:
+                here.append(s)
+        if len({(s.orient, round(s.angle, 2)) for s in here}) < 2:
             continue  # a wall's end in the open, or a point along a straight wall
-        if mode == "exterior" and not any(s.exterior for s in hs + vs):
+        if mode == "exterior" and not any(s.exterior for s in here):
             continue
         out.append((x, y))
     return sorted(out)

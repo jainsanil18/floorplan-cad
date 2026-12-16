@@ -504,14 +504,16 @@ def add_storey(name: Annotated[str | None, P("The storey's name, e.g. 'First flo
 @tool("Add a room")
 def add_room(name: Annotated[str, P("A name not used by another room, e.g. 'Bedroom 2'.")],
              type: Annotated[str, P("A room type from the rules' room_types (living, bedroom, kitchen, bathroom, toilet, corridor, staircase, ...). It sets the minimum size, colour and other rules.")],
-             x: Annotated[float, P(MM_X)], y: Annotated[float, P(MM_Y)],
-             width: Annotated[float, P(MM_W)], depth: Annotated[float, P(MM_D)],
-             storey: Annotated[int | str, P("The storey: its index (0 = ground floor) or its name.")] = 0) -> str:
-    """Add a rectangular room to the open plan, measured on wall centrelines. Walls are never drawn by hand: an
-    edge shared with another room becomes an interior wall, an unshared one an exterior wall, so lay rooms edge
-    to edge. For an L-, T- or U-shaped room add the main rectangle here, then use extend_room; to change a room
-    use update_room. The plan is saved and re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
-    return _j(S.add_room(name, type, x, y, width, depth, storey))
+             x: Annotated[float | None, P(MM_X)] = None, y: Annotated[float | None, P(MM_Y)] = None,
+             width: Annotated[float | None, P(MM_W)] = None, depth: Annotated[float | None, P(MM_D)] = None,
+             storey: Annotated[int | str, P("The storey: its index (0 = ground floor) or its name.")] = 0,
+             outline: Annotated[list[list[float]] | None, P("Instead of x, y, width and depth: the room's outline, points in order round it, [[x, y], [x, y], ...] in mm on wall centrelines, for a room with slanting walls (a bay, a hexagon, a trapezoid). An edge can bow into an arc: [x, y, bulge] bows the edge from that point to the next one (bulge = tan of a quarter of the arc's angle: 1 = a half circle, 0.414 = a quarter circle; positive bows outward, negative inward). Its neighbours share a slanting wall when their edges lie on the same line.")] = None) -> str:
+    """Add a room to the open plan, measured on wall centrelines: a rectangle (x, y, width, depth) or any outline,
+    with slanting or curved walls. Walls are never drawn by hand: an edge shared with another room becomes an
+    interior wall, an unshared one an exterior wall, so lay rooms edge to edge. For an L-, T- or U-shaped room add
+    the main rectangle here, then use extend_room; to change a room use update_room. The plan is saved and
+    re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
+    return _j(S.add_room(name, type, x, y, width, depth, storey, outline))
 
 
 @tool("Add a staircase")
@@ -556,11 +558,12 @@ def update_room(name: Annotated[str, P(ROOM)],
                 new_name: Annotated[str | None, P("Rename it; its doors, windows, stairs and furniture follow.")] = None,
                 type: Annotated[str | None, P("A new room type from the rules' room_types.")] = None,
                 x: Annotated[float | None, P("New " + MM_X)] = None, y: Annotated[float | None, P("New " + MM_Y)] = None,
-                width: Annotated[float | None, P("New " + MM_W)] = None, depth: Annotated[float | None, P("New " + MM_D)] = None) -> str:
+                width: Annotated[float | None, P("New " + MM_W)] = None, depth: Annotated[float | None, P("New " + MM_D)] = None,
+                outline: Annotated[list[list[float]] | None, P("A new outline, [[x, y] or [x, y, bulge], ...] (see add_room); for a room with an outline, instead of width and depth.")] = None) -> str:
     """Move, resize, retype or rename an existing room; only the fields given change. Moving it moves its extra
-    parts (from extend_room) too; doors and windows keep their place along each wall (0..1). get_plan shows the
+    parts (from extend_room) or its outline too; doors and windows keep their place along each wall (0..1). get_plan shows the
     current values. The plan is saved and re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
-    return _j(S.update_room(name, new_name, type, x, y, width, depth))
+    return _j(S.update_room(name, new_name, type, x, y, width, depth, outline))
 
 
 @tool("Delete a room", destructive=True)
@@ -576,7 +579,7 @@ def add_door(room_a: Annotated[str, P("The room the door is in. A door swings in
              width: Annotated[float | None, P("Clear width, mm. Omit for the rules' width for these two room types.")] = None,
              position: Annotated[float, P(POS01)] = 0.5,
              kind: Annotated[Literal["door", "opening"], P("door: a leaf that swings or slides. opening: a gap in the wall with no door.")] = "door",
-             side: Annotated[Literal["N", "S", "E", "W"] | None, P("Only with room_b='outside': which side of room_a the entrance is on.")] = None,
+             side: Annotated[str | None, P("Only with room_b='outside': which side of room_a the entrance is on: N, S, E or W; for a room with an outline also NE, SE, SW, NW or edge:<n>. A door needs a straight wall.")] = None,
              swing_into: Annotated[str | None, P("The room the leaf opens into, room_a or room_b. Omit for room_a.")] = None,
              hinge: Annotated[Literal["start", "end"], P("Which end of the door the hinges are at: start = the west or south end.")] = "start",
              style: Annotated[Literal["single", "double", "sliding", "french"], P("single: one leaf. double: two leaves, e.g. a 1500 mm main door. sliding: two panels in the wall, no swing (balconies, wardrobes, tight spots). french: two glazed leaves, to a garden or balcony.")] = "single",
@@ -590,7 +593,7 @@ def add_door(room_a: Annotated[str, P("The room the door is in. A door swings in
 
 @tool("Add a window")
 def add_window(room: Annotated[str, P(ROOM)],
-               side: Annotated[Literal["N", "S", "E", "W"], P(SIDE4 + " It must be an outside wall.")],
+               side: Annotated[str, P(SIDE4 + " For a room with an outline also NE, SE, SW or NW (the outside wall facing most nearly that way) or edge:<n> (the edge from outline point n to the next, counting from 0). It must be an outside wall; on a curved wall the window follows the curve.")],
                width: Annotated[float | None, P("Width, mm. Omit for the style's usual width.")] = None,
                position: Annotated[float, P(POS01)] = 0.5,
                style: Annotated[Literal["casement", "sliding", "fixed", "ventilator", "french"], P("casement: opening sashes. sliding. fixed: glass that doesn't open. ventilator: small and high, for a bathroom or stair (450 mm tall, 600 mm wide by default). french: glass down to the floor, door height.")] = "casement",

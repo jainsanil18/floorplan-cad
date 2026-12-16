@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import asdict, dataclass
 
-from shapely.geometry import box
 from shapely.ops import unary_union
 
+from .lines import along, band, same_line
 from .model import (
     EPS,
     OUTSIDE,
@@ -127,6 +127,12 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
 
     for i, a in enumerate(plan.rooms):
         for b in plan.rooms[i + 1:]:
+            if a.outline or b.outline:  # slanting or curved: the overlap's own size
+                hit = a.poly().intersection(b.poly())
+                if hit.area > 1e4:
+                    x0, y0, x1, y1 = hit.bounds
+                    err("overlap", f"{a.name} / {b.name}", f"these rooms overlap by {hit.area / 1e6:.2f} m² (within {x1 - x0:.0f} x {y1 - y0:.0f} mm)")
+                continue
             hits = [(min(p[0] + p[2], q[0] + q[2]) - max(p[0], q[0]), min(p[1] + p[3], q[1] + q[3]) - max(p[1], q[1]))
                     for p in a.cells() for q in b.cells()]
             hits = [(ox, oy) for ox, oy in hits if ox > EPS and oy > EPS]
@@ -150,7 +156,7 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
 
     def covered_by_exterior(o, room_name) -> bool:
         pos = o.start
-        for s in sorted((s for s in segs if s.orient == o.orient and abs(s.coord - o.coord) < EPS and s.exterior and room_name in s.rooms), key=lambda s: s.start):
+        for s in sorted((s for s in segs if same_line(s, o) and s.exterior and room_name in s.rooms), key=lambda s: s.start):
             if s.start <= pos + EPS and s.end > pos:
                 pos = max(pos, s.end)
         return pos >= o.end - EPS
@@ -158,6 +164,18 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
     for o in openings:
         item = o.item
         width_wanted = item.width
+        if o.run_len:  # a window round a curved wall: check it once, along the curve
+            if o.piece:
+                pass
+            else:
+                clearance = jamb + ext / 2
+                if o.run_len < width_wanted + 2 * clearance - EPS:
+                    err("jamb", o.id, f"a {width_wanted:.0f} mm window needs {width_wanted + 2 * clearance:.0f} mm of wall; this curved wall is {o.run_len:.0f} mm round")
+                elif o.run_at < clearance - EPS or o.run_len - o.run_at - width_wanted < clearance - EPS:
+                    err("jamb", o.id, f"window is too close to the end of its wall; keep {clearance:.0f} mm from each end (move `position` toward 0.5)")
+            if plan.has_room(item.room) and not covered_by_exterior(o, plan.room(item.room).name):
+                err("window-exterior", o.id, f"window is not on an outside wall of {item.room} (side {item.side})")
+            continue
         if o.end - o.start < width_wanted - EPS:
             err("fit", o.id, f"the wall run is {o.span_end - o.span_start:.0f} mm long, too short for a {width_wanted:.0f} mm {o.kind}")
         clearance = jamb + ext / 2
@@ -190,7 +208,7 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
     # overlapping openings on the same wall line
     for i, a in enumerate(openings):
         for b in openings[i + 1:]:
-            if a.orient == b.orient and abs(a.coord - b.coord) < EPS:
+            if a.id != b.id and same_line(a, b):
                 if min(a.end, b.end) - max(a.start, b.start) > -jamb:
                     err("opening-clash", f"{a.id} / {b.id}", f"these openings overlap or are under {jamb} mm apart on the same wall")
 
@@ -240,8 +258,7 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
         for o in openings:
             if isinstance(o.item, Window):
                 continue
-            lo, hi = o.coord - zone_d, o.coord + zone_d
-            zone = box(o.start, lo, o.end, hi) if o.orient == "H" else box(lo, o.start, hi, o.end)
+            zone = band(o, o.start, o.end, -zone_d, zone_d)
             hit = zone.intersection(void).area
             if hit > 0.05 * zone.area:
                 err("stairwell", o.id, f"this {o.kind} opens onto a stair flight or stairwell; keep {zone_d} mm clear on both sides (move it along the wall or move the stair)")
@@ -256,9 +273,7 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
                 continue
             # a door needs its swing clear (either side: a leaf can be rehung), an opening a walkway through it
             reach = max(600.0, o.end - o.start) if o.item.kind == "door" else 450.0
-            lo, hi = o.coord - reach, o.coord + reach
-            zones.append((o.id, o.item.kind, o.orient, o.end - o.start,
-                          box(o.start, lo, o.end, hi) if o.orient == "H" else box(lo, o.start, hi, o.end)))
+            zones.append((o.id, o.item.kind, o, o.end - o.start, band(o, o.start, o.end, -reach, reach)))
         for f in plan.furniture:
             if not plan.has_room(f.room):
                 warn("furniture-room", f.id, f"stands in {f.room!r}, which is not a room on this floor")
@@ -272,12 +287,11 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
             out = fp.difference(room.buffer(50, join_style="mitre")).area
             if out > 0.1 * fp.area:
                 warn("furniture-outside", f.id, f"this {f.kind.replace('_', ' ')} sticks out of {f.room} through a wall; move it or make it smaller")
-            for oid, kind, orient, width, zone in zones:
+            for oid, kind, line, width, zone in zones:
                 hit = fp.intersection(zone)
                 if hit.is_empty or hit.area < 20_000:
                     continue
-                x0, y0, x1, y1 = hit.bounds
-                blocked = (x1 - x0 if orient == "H" else y1 - y0) / max(width, 1)  # share of the opening's width
+                blocked = along(line, hit) / max(width, 1)  # share of the opening's width
                 if blocked > (0.2 if kind == "door" else 0.5):
                     warn("furniture-door", f"{f.id} / {oid}", f"this {f.kind.replace('_', ' ')} stands in the way of {kind} {oid}; move it clear of the doorway")
 
@@ -337,6 +351,10 @@ def _building_issues(plan: Plan, rules: dict) -> list[Issue]:
             err("stair-headroom", st.id, f"a full turn of the spiral leaves {g.headroom:.0f} mm headroom, under the {cfg.get('min_headroom_mm', 2000)} mm minimum; use a longer tread or a wider stair")
         if g.solid != "treads" and max(g.flights) > cfg["max_risers_per_flight"]:
             err("stair-flight", st.id, f"a flight of {max(g.flights)} risers is over the {cfg['max_risers_per_flight']} maximum; use an 'L' or 'U' stair to add a landing")
+        if g.fits and room.outline:  # a slanting or curved room: the flights must clear its walls, not just its bounding box
+            poking = g.footprint.union(g.bottom).difference(clear_poly(plan, room, rules).buffer(1)).area
+            if poking > 0.01 * g.footprint.area:
+                err("stair-fit", st.id, f"the stair runs through a wall of {room.name} ({poking / 1e6:.2f} m² outside the room); change its direction, side or width, or reshape the room")
         if not g.fits:
             err("stair-fit", st.id, f"a {g.stair.shape} stair of {g.risers} risers needs {g.need[0]:.0f} x {g.need[1]:.0f} mm clear (length x width) and {room.name} has {g.have[0]:.0f} x {g.have[1]:.0f}; enlarge the room or change shape, direction or width")
         if g.storey + 1 < n_storeys:

@@ -17,8 +17,10 @@ from shapely.ops import unary_union
 
 from . import materials as MAT
 from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
+from .lines import at as line_at
+from .lines import band
 from .model import (
-    Door, Plan, Window, clear_area_m2, clear_rect, door_height, elevation, plinth, room_type_rules, storey_count, storey_name,
+    Door, Plan, Window, clear_area_m2, door_height, label_point, elevation, plinth, room_type_rules, storey_count, storey_name,
     storey_plan, wall_height, window_span,
 )
 from .elements.geom import geoms, joined, levels, placed
@@ -244,10 +246,7 @@ def sliding_panes(o, t: float) -> list[tuple[tuple, float]]:
     mid = (o.start + o.end) / 2
     out = []
     for (a, b), off in (((o.start, mid + 40), -t / 8), ((mid - 40, o.end), t / 8)):
-        if o.orient == "H":
-            out.append((((a, o.coord + off), (b, o.coord + off)), off))
-        else:
-            out.append((((o.coord + off, a), (o.coord + off, b)), off))
+        out.append(((line_at(o, a, off), line_at(o, b, off)), off))
     return out
 
 
@@ -259,15 +258,11 @@ def window_frame(o, t: float, z0: float, z1: float) -> list:
     bars = []
 
     def bar(a0: float, a1: float, lo: float, hi: float):
-        if o.orient == "H":
-            foot = box(o.start + a0, o.coord - th / 2, o.start + a1, o.coord + th / 2)
-        else:
-            foot = box(o.coord - th / 2, o.start + a0, o.coord + th / 2, o.start + a1)
-        return prism(foot, lo, hi)
+        return prism(band(o, o.start + a0, o.start + a1, -th / 2, th / 2), lo, hi)
 
     f = FRAME_MM
     bars.append(bar(0, w, z0, z0 + f))
-    if o.item.style == "sliding" or (o.item.style in ("casement", "french") and w > 900):
+    if o.pieces == 1 and (o.item.style == "sliding" or (o.item.style in ("casement", "french") and w > 900)):
         bars.append(bar(w / 2 - f / 2, w / 2 + f / 2, z0, z1))
     return [b for b in bars if b is not None]
 
@@ -322,6 +317,8 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         # (less the columns, which are their own parts: no two faces in the same place)
         wall_meshes = [prism(geo.cut.difference(cols) if cols is not None else geo.cut, E, E + top)]
         for o in geo.openings:
+            if o.piece:
+                continue  # a window round a curve: its whole gap comes with its first piece
             gap = geo.opening_box(o, extra=2)
             if isinstance(o.item, Window):  # each window its own sill and head
                 sill, head = window_span(o.item, rules)
@@ -353,9 +350,9 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
                         add(f"floor: {r.name} ({'+' if off > 0 else ''}{off:.0f})", "floor", prism(part, E + off, E + off + FLOOR_MM), fill, r.name, r.type)
                 area = area.difference(lv_all)
             add(f"floor: {r.name}", "floor", prism(area, E, E + FLOOR_MM), fill, r.name, r.type)
-            x1, y1, x2, y2 = clear_rect(plan, r, rules)
+            lx, ly = label_point(plan, r, rules)
             rooms.append({"name": r.name, "type": r.type, "area_m2": round(clear_area_m2(plan, r, rules), 2),
-                          "x": (x1 + x2) / 2, "y": (y1 + y2) / 2, "z": E, "storey": s, "color": list(rgba(fill))})
+                          "x": lx, "y": ly, "z": E, "storey": s, "color": list(rgba(fill))})
 
         # --- door leaves (open at 90°, like the plan symbol) and glass
         for o in geo.openings:
@@ -379,8 +376,8 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
                 z0, z1 = E + max(sill, FLOOR_MM), E + min(head, top)
                 if z1 <= z0:
                     continue
-                a, b = ((o.start, o.coord), (o.end, o.coord)) if o.orient == "H" else ((o.coord, o.start), (o.coord, o.end))
-                if o.item.style == "sliding":  # two panes side by side, one in front of the other
+                a, b = line_at(o, o.start), line_at(o, o.end)
+                if o.item.style == "sliding" and o.pieces == 1:  # two panes side by side, one in front of the other
                     for (p0, p1), _ in sliding_panes(o, t):
                         add(f"window {o.id}", "glass", prism(LineString([p0, p1]).buffer(GLASS_MM / 2, cap_style="flat"), z0, z1), col["glass"])
                 else:

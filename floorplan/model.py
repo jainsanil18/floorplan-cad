@@ -8,6 +8,11 @@ rooms share is an interior wall, an edge only one room has is an exterior wall.
 A room that isn't a rectangle (an L-shaped living room, a T-shaped hall) is its main rectangle plus `parts`:
 more rectangles [x, y, w, h] that join it edge to edge. Where two pieces of one room meet there is no wall, so
 the room is one space; its area, floor and outline are the union of its pieces.
+
+A room can also have any `outline`: a polygon of [x, y] points, whose edges may slant, and an edge may bow into an
+arc ([x, y, bulge] bows the edge from that point to the next: the bulge is tan of a quarter of the arc's angle,
+positive outward, away from the room, negative inward). Its x, y, w, h are then its bounding box. Arcs are walls of
+short straight facets (lines.bulge_points), so every wall is a straight run, at any angle (lines.py).
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ class Room:
     h: float
     storey: int = 0  # index into Plan.storeys; 0 = ground
     parts: list = field(default_factory=list)  # more rectangles [x, y, w, h] of the same room (an L or T shape)
+    outline: list | None = None  # any outline instead: [[x, y], ...] or [x, y, bulge] for an edge that bows (see above)
 
     @property
     def x2(self) -> float:
@@ -40,8 +46,85 @@ class Room:
     def y2(self) -> float:
         return self.y + self.h
 
+    def ring_edges(self) -> list[tuple[tuple[float, float], tuple[float, float], int]]:
+        """An outline room's edges anticlockwise, arcs as their facets: (p, q, which outline edge it belongs to)."""
+        from .lines import bulge_points
+
+        pts = [(float(p[0]), float(p[1])) for p in self.outline]
+        bul = [float(p[2]) if len(p) > 2 and p[2] else 0.0 for p in self.outline]
+        n = len(pts)
+        area2 = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
+        edges = [(pts[i], pts[(i + 1) % n], bul[i], i) for i in range(n)]
+        if area2 < 0:  # clockwise: walk it the other way round
+            edges = [(q, p, b, i) for p, q, b, i in reversed(edges)]
+        out = []
+        for p, q, b, i in edges:
+            # anticlockwise, the room is on the left: outward is to the right, which a positive DXF bulge bows to
+            chain = [p, *bulge_points(p, q, b), q]
+            out += [(chain[k], chain[k + 1], i) for k in range(len(chain) - 1)]
+        return out
+
+    def ring(self) -> list[tuple[float, float]]:
+        return [p for p, _, _ in self.ring_edges()]
+
+    def set_outline(self, outline: list) -> None:
+        """Make the room this outline; its x, y, w, h become the bounding box."""
+        from shapely.geometry import Polygon
+
+        if not isinstance(outline, list) or len(outline) < 3:
+            raise ValueError("an outline is at least three points [[x, y], [x, y], [x, y], ...]")
+        clean = []
+        for i, p in enumerate(outline):
+            if not isinstance(p, (list, tuple)) or len(p) not in (2, 3):
+                raise ValueError(f"outline point {i + 1} is [x, y] or [x, y, bulge]")
+            x, y = float(p[0]), float(p[1])
+            b = float(p[2]) if len(p) == 3 and p[2] is not None else 0.0
+            if not -1.0 <= b <= 1.0:
+                raise ValueError(f"outline point {i + 1}: a bulge is between -1 and 1 (1 is a half circle)")
+            clean.append([round(x, 1), round(y, 1), b] if b else [round(x, 1), round(y, 1)])
+        old = self.outline
+        self.outline, self.parts = clean, []
+        poly = Polygon(self.ring())
+        if not poly.is_valid or poly.area < 1e5:
+            self.outline = old
+            raise ValueError("the outline crosses itself or is too small (under 0.1 m²); give its points in order round the room")
+        x1, y1, x2, y2 = poly.bounds
+        self.x, self.y, self.w, self.h = round(x1, 1), round(y1, 1), round(x2 - x1, 1), round(y2 - y1, 1)
+
+    def edges(self) -> list[tuple]:
+        """Every edge of the room as a wall line: (orient, angle, coord, start, end, inside, source, side). inside is
+        +1 when the room is on the +n side of the line (lines.frame), source which rectangle (part index) or
+        outline edge it comes from, side its compass side on a rectangle (None on an outline)."""
+        from .lines import classify, frame
+
+        out = []
+        if self.outline:
+            for p, q, src in self.ring_edges():
+                o, ang, c, sp, sq = classify(p, q)
+                (_, _), (nx, ny) = frame(o, ang)
+                left = (-(q[1] - p[1]), q[0] - p[0])
+                inside = 1 if left[0] * nx + left[1] * ny > 0 else -1
+                out.append((o, ang, c, min(sp, sq), max(sp, sq), inside, src, None))
+            return out
+        for i in range(len(self.cells())):
+            cell = self.cell(i) if i else self
+            for side in SIDES:
+                o, c, s, e = cell.edge(side)
+                out.append((o, 0.0 if o == "H" else 90.0, c, s, e, INSIDE[side], i, side))
+        return out
+
+    def walls(self) -> dict[int, list[tuple]]:
+        """An outline room's edges grouped by outline edge (an arc's facets together), anticlockwise."""
+        groups: dict[int, list[tuple]] = {}
+        for p, q, src in self.ring_edges():
+            groups.setdefault(src, []).append((p, q))
+        return groups
+
     def cells(self) -> list[tuple[float, float, float, float]]:
-        """Every rectangle of the room, the main one first: (x, y, w, h)."""
+        """Every rectangle of the room, the main one first: (x, y, w, h). An outline room has none of its own: its
+        bounding box stands in where a rectangle is needed."""
+        if self.outline:
+            return [(self.x, self.y, self.w, self.h)]
         return [(self.x, self.y, self.w, self.h), *[tuple(float(v) for v in p) for p in self.parts]]
 
     def cell(self, i: int) -> "Room":
@@ -52,14 +135,18 @@ class Room:
         return Room(self.name, self.type, *cs[i], self.storey)
 
     def bounds(self) -> tuple[float, float, float, float]:
+        if self.outline:
+            return self.poly().bounds
         cs = self.cells()
         return (min(c[0] for c in cs), min(c[1] for c in cs), max(c[0] + c[2] for c in cs), max(c[1] + c[3] for c in cs))
 
     def poly(self):
         """The room's outline on wall centrelines, as a shapely shape."""
-        from shapely.geometry import box
+        from shapely.geometry import Polygon, box
         from shapely.ops import unary_union
 
+        if self.outline:
+            return Polygon(self.ring())
         return unary_union([box(x, y, x + w, y + h) for x, y, w, h in self.cells()])
 
     def edge(self, side: str, part: int = 0) -> tuple[str, float, float, float]:
@@ -362,11 +449,12 @@ EPS = 0.5  # mm tolerance
 
 @dataclass
 class WallSeg:
-    orient: str  # "H" or "V"
+    orient: str  # "H", "V" or "A" (any other angle; see lines.py)
     coord: float
     start: float
     end: float
     rooms: tuple[str, ...]  # one name = exterior, two = interior
+    angle: float = 0.0  # degrees, for "A" lines
 
     @property
     def exterior(self) -> bool:
@@ -378,17 +466,23 @@ INSIDE = {"S": 1, "W": 1, "N": -1, "E": -1}  # which side of an edge's line the 
 
 def wall_segments(plan: Plan) -> list[WallSeg]:
     """Split every room edge at every breakpoint on its line, then merge runs that border the same rooms. Where a
-    room's own rectangles meet (one room on both sides of the line) there is no wall."""
-    lines: dict[tuple[str, float], list[tuple[float, float, str, int]]] = {}
+    room's own rectangles meet (one room on both sides of the line) there is no wall. Lines at any angle work the
+    same way (lines.py): two rooms share a slanting wall when their edges lie on one line."""
+    from .lines import key
+
+    lines: dict[tuple, list[tuple[float, float, str, int]]] = {}
+    exact: dict[tuple, float] = {}
     for r in plan.rooms:
-        for i in range(len(r.cells())):
-            cell = r.cell(i) if i else r
-            for side in SIDES:
-                o, c, s, e = cell.edge(side)
-                lines.setdefault((r.storey, o, round(c, 3)), []).append((s, e, r.name, INSIDE[side]))
+        for o, ang, c, s, e, inside, _, _ in r.edges():
+            k = (r.storey, *key(o, ang, c))
+            lines.setdefault(k, []).append((s, e, r.name, inside))
+            exact.setdefault(k, c)
 
     segs: list[WallSeg] = []
-    for (_storey, o, c), spans in sorted(lines.items()):
+    for k, spans in sorted(lines.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2], kv[0][3])):
+        _storey, o, ang, c = k
+        if o == "A":
+            c = exact[k]
         pts = sorted({round(v, 3) for s, e, _, _ in spans for v in (s, e)})
         run: WallSeg | None = None
         for a, b in zip(pts, pts[1:]):
@@ -407,7 +501,7 @@ def wall_segments(plan: Plan) -> list[WallSeg]:
             else:
                 if run:
                     segs.append(run)
-                run = WallSeg(o, c, a, b, owners)
+                run = WallSeg(o, c, a, b, owners, ang)
         if run:
             segs.append(run)
     return segs
@@ -432,7 +526,10 @@ def wall_thickness(seg: WallSeg, rules: dict, plan: Plan | None = None) -> float
 
 
 def side_thickness(plan: Plan, room: Room, side: str, rules: dict) -> float:
-    """Thickest wall along one side of a room (a side can be part exterior, part interior)."""
+    """Thickest wall along one side of a room (a side can be part exterior, part interior). An outline room: its
+    thickest wall."""
+    if room.outline:
+        return max((wall_thickness(sg, rules, plan) for sg in wall_segments(plan) if room.name in sg.rooms), default=0.0)
     o, c, s, e = room.edge(side)
     best = 0.0
     for seg in wall_segments(plan):
@@ -442,7 +539,9 @@ def side_thickness(plan: Plan, room: Room, side: str, rules: dict) -> float:
 
 
 def clear_rect(plan: Plan, room: Room, rules: dict) -> tuple[float, float, float, float]:
-    """Inside-face rectangle of a room: (x1, y1, x2, y2)."""
+    """Inside-face rectangle of a room: (x1, y1, x2, y2). An outline room: the bounding box of its floor."""
+    if room.outline:
+        return clear_poly(plan, room, rules).bounds
     return (
         room.x + side_thickness(plan, room, "W", rules) / 2,
         room.y + side_thickness(plan, room, "S", rules) / 2,
@@ -451,8 +550,25 @@ def clear_rect(plan: Plan, room: Room, rules: dict) -> tuple[float, float, float
     )
 
 
+def label_point(plan: Plan, room: Room, rules: dict) -> tuple[float, float]:
+    """Where a room's name goes: the middle of its clear rectangle, or for an outline room the point inside its
+    floor farthest from every wall (so a crescent or a wedge still gets its label inside)."""
+    if not room.outline:
+        x1, y1, x2, y2 = clear_rect(plan, room, rules)
+        return ((x1 + x2) / 2, (y1 + y2) / 2)
+    from shapely.ops import polylabel
+
+    p = clear_poly(plan, room, rules)
+    p = max(getattr(p, "geoms", [p]), key=lambda g: g.area)
+    return polylabel(p, tolerance=20).coords[0]
+
+
 def clear_size(plan: Plan, room: Room, rules: dict) -> tuple[float, float]:
+    """(width, depth) inside the walls. An outline room: the sides of the largest rectangle that fits square to the
+    grid would be costly; its floor's area over its depth and that depth (so width x depth = the area)."""
     x1, y1, x2, y2 = clear_rect(plan, room, rules)
+    if room.outline and y2 > y1:
+        return (clear_poly(plan, room, rules).area / (y2 - y1), y2 - y1)
     return (x2 - x1, y2 - y1)
 
 
@@ -462,13 +578,15 @@ def clear_poly(plan: Plan, room: Room, rules: dict):
     from shapely.geometry import LineString, box
     from shapely.ops import unary_union
 
-    if not room.parts:
+    from .lines import at
+
+    if not room.parts and not room.outline:
         return box(*clear_rect(plan, room, rules))
     sub = storey_plan(plan, room.storey)
     walls = []
     for seg in wall_segments(sub):
         if room.name in seg.rooms:
-            a, b = ((seg.start, seg.coord), (seg.end, seg.coord)) if seg.orient == "H" else ((seg.coord, seg.start), (seg.coord, seg.end))
+            a, b = at(seg, seg.start), at(seg, seg.end)
             walls.append(LineString([a, b]).buffer(wall_thickness(seg, rules, sub) / 2, cap_style="square", join_style="mitre"))
     return room.poly().difference(unary_union(walls)) if walls else room.poly()
 
@@ -480,9 +598,30 @@ def clear_area_m2(plan: Plan, room: Room, rules: dict) -> float:
     return max(w, 0) * max(h, 0) / 1e6
 
 
+def shared_line(a: Room, b: Room) -> tuple | None:
+    """Longest wall run two rooms share, at any angle: (orient, angle, coord, start, end, inside of a, side of a or
+    None). inside: +1 when a is on the +n side of the line."""
+    from .lines import key
+
+    best = None
+    eb = [(key(o, g, c), s, e, i) for o, g, c, s, e, i, _, _ in b.edges()]
+    for o, g, c, s, e, ia, _, side in a.edges():
+        ka = key(o, g, c)
+        for kb, sb, ebb, ib in eb:
+            if kb != ka or ib == ia:
+                continue
+            lo, hi = max(s, sb), min(e, ebb)
+            if hi - lo > EPS and (best is None or hi - lo > best[4] - best[3]):
+                best = (o, g, c, lo, hi, ia, side)
+    return best
+
+
 def shared_span(a: Room, b: Room) -> tuple[str, float, float, float, str] | None:
     """Longest wall run two rooms share: (orientation, coord, start, end, side of a). Rooms with several
-    rectangles: the longest run between any of them."""
+    rectangles: the longest run between any of them. (Rooms with an outline: shared_line.)"""
+    if a.outline or b.outline:
+        sl = shared_line(a, b)
+        return None if sl is None else (sl[0], sl[2], sl[3], sl[4], sl[6])
     best = None
     for i in range(len(a.cells())):
         ca_ = a.cell(i) if i else a
@@ -510,37 +649,126 @@ class OpeningGeom:
     span_start: float  # the wall run the opening was placed on
     span_end: float
     item: Door | Window
+    angle: float = 0.0  # degrees, for "A" lines (lines.py)
+    into: int = 1  # +1 when the window's room (or a door's room_a) is on the +n side of the line
+    piece: int = 0  # a window on a curved wall is one piece per facet: which one, of how many
+    pieces: int = 1
+    run_len: float = 0.0  # a piece's whole wall, round the curve, and where the window starts on it (0 if straight)
+    run_at: float = 0.0
 
 
-def opening_geom(plan: Plan, item: Door | Window) -> OpeningGeom:
-    """Where a door or window sits. Raises ValueError if it cannot be placed at all."""
+def _outline_wall(room: Room, side: str) -> list[tuple]:
+    """The facets of one wall of an outline room, in order round the room: [(p, q), ...]. side: 'edge:3' (the
+    outline edge from point 3 to point 4, counting from 0) or a compass side (N, NE, E, SE, S, SW, W, NW): the
+    wall facing most nearly that way, the longer one on a tie."""
+    import math
+
+    from .lines import side_vector
+
+    groups = room.walls()
+    s = (side or "").strip()
+    if s.lower().startswith("edge:"):
+        try:
+            k = int(s[5:])
+        except ValueError:
+            raise ValueError(f"{s!r}: an edge is edge:<number>, counting the outline's points from 0") from None
+        if k not in groups:
+            raise ValueError(f"{room.name}'s outline has edges 0 to {len(room.outline) - 1}; no edge {k}")
+        return groups[k]
+    v = side_vector(s)
+    if v is None:
+        raise ValueError(f"side must be N, NE, E, SE, S, SW, W, NW or edge:<number> for {room.name}, which has an outline")
+    best, score = None, None
+    for k, facets in groups.items():
+        length = sum(math.dist(p, q) for p, q in facets)
+        ox = sum((q[1] - p[1]) for p, q in facets) / length  # outward (to the right of anticlockwise travel), length-weighted
+        oy = sum(-(q[0] - p[0]) for p, q in facets) / length
+        norm = math.hypot(ox, oy) or 1.0
+        sc = (round((ox * v[0] + oy * v[1]) / norm, 3), length)
+        if score is None or sc > score:
+            best, score = facets, sc
+    return best
+
+
+def _place_on_facets(item, facets: list[tuple], kind: str, room_name: str) -> list[OpeningGeom]:
+    """An opening on a wall of one or more straight facets (a curved wall), centred at `position` of its length:
+    one OpeningGeom per facet it covers."""
+    import math
+
+    from .lines import classify, frame
+
+    lens = [math.dist(p, q) for p, q in facets]
+    total = sum(lens)
+    width = min(item.width, total)
+    centre = min(max(total * item.position, width / 2), total - width / 2)
+    lo, hi = centre - width / 2, centre + width / 2
+    pieces, acc = [], 0.0
+    for (p, q), L in zip(facets, lens):
+        a, b = max(lo, acc), min(hi, acc + L)
+        if b - a > 1.0:
+            o, ang, c, sp, sq = classify(p, q)
+            fwd = 1 if sq >= sp else -1
+            pa, pb = sp + fwd * (a - acc), sp + fwd * (b - acc)
+            (_, _), (nx, ny) = frame(o, ang)
+            left = (-(q[1] - p[1]), q[0] - p[0])
+            inside = 1 if left[0] * nx + left[1] * ny > 0 else -1
+            pieces.append(OpeningGeom(item.id, kind, o, c, min(pa, pb), max(pa, pb), min(sp, sq), max(sp, sq), item, ang, inside))
+        acc += L
+    for k, pc in enumerate(pieces):
+        pc.piece, pc.pieces = k, len(pieces)
+        if len(facets) > 1:
+            pc.run_len, pc.run_at = total, lo
+    if not pieces:
+        raise ValueError(f"{item.id} does not fit on that wall of {room_name}")
+    return pieces
+
+
+def opening_geoms(plan: Plan, item: Door | Window) -> list[OpeningGeom]:
+    """Where a door or window sits: one piece, or one per facet of a curved wall. Raises ValueError if it cannot
+    be placed at all."""
     if isinstance(item, Window):
         r = plan.room(item.room)
-        o, c, s, e = r.edge(item.side, item.part)
-        kind = "window"
+        kind, side, part = "window", item.side, item.part
     else:
-        a = plan.room(item.room_a)
+        r = plan.room(item.room_a)
         kind = item.kind
         if item.room_b.lower() == OUTSIDE:
             if not item.side:
-                raise ValueError(f"door {item.id} goes outside, so it needs a side (N/S/E/W) of {a.name}")
-            o, c, s, e = a.edge(item.side, item.part)
+                raise ValueError(f"door {item.id} goes outside, so it needs a side (N/S/E/W) of {r.name}")
+            side, part = item.side, item.part
         else:
-            span = shared_span(a, plan.room(item.room_b))
-            if span is None:
+            sl = shared_line(r, plan.room(item.room_b))
+            if sl is None:
                 raise ValueError(f"{item.room_a} and {item.room_b} share no wall, so no door can join them")
-            o, c, s, e, _ = span
+            o, ang, c, s, e, inside, _ = sl
+            return [_centre(item, kind, o, c, s, e, ang, inside)]
+    if r.outline:
+        facets = _outline_wall(r, side)
+        if kind != "window" and len(facets) > 1:
+            raise ValueError(f"{item.id}: a door needs a straight wall; that wall of {r.name} is curved")
+        return _place_on_facets(item, facets, kind, r.name)
+    o, c, s, e = r.edge(side, part)
+    return [_centre(item, kind, o, c, s, e, 0.0 if o == "H" else 90.0, INSIDE[side.upper()])]
+
+
+def _centre(item, kind: str, o: str, c: float, s: float, e: float, ang: float, inside: int) -> OpeningGeom:
     width = min(item.width, e - s)
     centre = s + (e - s) * item.position
     centre = min(max(centre, s + width / 2), e - width / 2)
-    return OpeningGeom(item.id, kind, o, c, centre - width / 2, centre + width / 2, s, e, item)
+    return OpeningGeom(item.id, kind, o, c, centre - width / 2, centre + width / 2, s, e, item, ang, inside)
+
+
+def opening_geom(plan: Plan, item: Door | Window) -> OpeningGeom:
+    """Where a door or window sits (the middle piece of one on a curved wall)."""
+    pcs = opening_geoms(plan, item)
+    return pcs[len(pcs) // 2]
 
 
 def all_openings(plan: Plan) -> tuple[list[OpeningGeom], list[str]]:
     out, problems = [], []
     for item in [*plan.doors, *plan.windows]:
         try:
-            out.append(opening_geom(plan, item))
+            out += opening_geoms(plan, item)
         except (ValueError, KeyError) as e:
             problems.append(f"{item.id}: {e}")
     return out, problems
