@@ -18,7 +18,7 @@ from shapely.ops import unary_union
 from . import materials as MAT
 from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
 from .model import (
-    Door, Plan, Window, clear_area_m2, clear_rect, door_height, elevation, room_type_rules, storey_count, storey_name,
+    Door, Plan, Window, clear_area_m2, clear_rect, door_height, elevation, plinth, room_type_rules, storey_count, storey_name,
     storey_plan, wall_height, window_span,
 )
 from .elements.geom import geoms, joined, levels, placed
@@ -37,7 +37,7 @@ NEWEL_MM = 70
 class Part:
     name: str
     kind: str  # wall, wall_cut, floor, slab, door, glass, stair, rail (stair handrail), guard (round a stairwell),
-    #            furniture, upholstery, fixture, plant, column (point elements)
+    #            furniture, upholstery, fixture, plant, column (point elements), element (other elements), plinth
     mesh: trimesh.Trimesh
     rgba: tuple[int, int, int, int]
     room: str | None = None
@@ -65,7 +65,7 @@ class Model3D:
         return max(visible) if visible else 0
 
 
-SLOT = {"wall": "walls", "floor": "floors", "door": "doors", "glass": "glass", "stair": "stairs",
+SLOT = {"wall": "walls", "plinth": "walls", "floor": "floors", "door": "doors", "glass": "glass", "stair": "stairs",
         "rail": "rails", "guard": "rails", "slab": "slabs", "furniture": "furniture", "upholstery": "upholstery",
         "fixture": "fixtures"}
 PART_KIND = {"furniture": "furniture", "upholstery": "upholstery", "fixtures": "fixture", "plants": "plant"}
@@ -222,6 +222,8 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         if void is not None:
             foot = foot.difference(void)
         add("slab", "slab", prism(foot.difference(sunk) if sunk is not None else foot, E - slab, min(E, cut)), col["slab"])
+        if s == 0 and plinth(rules) > slab:  # the plinth: the ground floor stands on it, above the ground outside
+            add("plinth", "plinth", prism(foot, -plinth(rules), E - slab), col["wall"])
         for reg, off in lv:  # a sunken floor: its slab dropped by the offset
             if off < 0:
                 add("sunken slab", "slab", prism(reg, E + off - slab, min(E + off, cut)), col["slab"])

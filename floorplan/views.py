@@ -20,7 +20,7 @@ from shapely.geometry import LineString, Polygon, box
 from shapely.ops import polygonize, unary_union
 
 from .geometry2d import polys
-from .model import Plan, Section, elevation, footprint, storey_count, storey_name, wall_height
+from .model import Plan, Section, elevation, footprint, level_text, plinth, storey_count, storey_name, wall_height
 from .model3d import build_model3d
 
 log = logging.getLogger(__name__)
@@ -29,15 +29,16 @@ log = logging.getLogger(__name__)
 LOOK = {"N": ((0, 1), (1, 0)), "S": ((0, -1), (-1, 0)), "E": ((1, 0), (0, -1)), "W": ((-1, 0), (0, 1))}
 ELEVATIONS = {"south": "N", "north": "S", "west": "E", "east": "W"}  # a side's elevation looks at it from outside
 LEAVE_OUT = {"furniture", "upholstery", "fixture", "plant"}
-CUT_FILLED = {"wall", "wall_cut", "slab", "column", "element", "stair", "floor"}
+CUT_FILLED = {"wall", "plinth", "wall_cut", "slab", "column", "element", "stair", "floor"}
 MIN_AREA = 50.0  # mm²: slivers left over by the hidden-face pass are dropped
 SITE_MM = 1500.0  # elements further than this outside the building's footprint are site works, not in elevations
-ABOVE_GROUND = box(-1e7, 0, 1e7, 1e6)
 
 
 @dataclass
 class View:
     title: str
+    look: str = "N"
+    section: bool = False
     faces: list = field(default_factory=list)  # (polygon in (u, z), part kind)
     cut: list = field(default_factory=list)  # (polygon, part kind): what a section cuts through
     u0: float = 0.0
@@ -143,11 +144,13 @@ def _cut_region(mesh: trimesh.Trimesh, dv: np.ndarray, at: float, d: tuple, u: t
 
 def _levels(plan: Plan, rules: dict) -> list[tuple[float, str]]:
     out = []
+    if plinth(rules):
+        out.append((-plinth(rules), f"GROUND  {level_text(-plinth(rules))}"))
     for s in range(storey_count(plan)):
         E = elevation(plan, rules, s)
-        out.append((E, f"{storey_name(plan, s).upper()}  FFL {'+' if E > 0 else '±'}{E / 1000:.3f}"))
+        out.append((E, f"{storey_name(plan, s).upper()}  FFL {level_text(E)}"))
     top = storey_count(plan) - 1
-    out.append((elevation(plan, rules, top) + wall_height(plan, rules, top), f"TOP OF WALLS  +{(elevation(plan, rules, top) + wall_height(plan, rules, top)) / 1000:.3f}"))
+    out.append((elevation(plan, rules, top) + wall_height(plan, rules, top), f"TOP OF WALLS  {level_text(elevation(plan, rules, top) + wall_height(plan, rules, top))}"))
     return out
 
 
@@ -180,10 +183,11 @@ def _view(model, plan: Plan, rules: dict, look: str, title: str, cut_at: float |
             cut.append((region, kind))
     if cut:  # what is cut is nearest of all, and hides what is beyond it
         faces += [(-1e9, p, "cut") for p, _ in cut]
-    v = View(title)
+    v = View(title, look, cut_at is not None)
     v.faces = [(p, k) for p, k in _hide(faces) if k != "cut"]
     if cut_at is None:  # an elevation stops at the ground
-        v.faces = [(q, k) for p, k in v.faces for q in polys(p.intersection(ABOVE_GROUND)) if q.area > MIN_AREA]
+        above = box(-1e7, -plinth(rules), 1e7, 1e6)
+        v.faces = [(q, k) for p, k in v.faces for q in polys(p.intersection(above)) if q.area > MIN_AREA]
     v.cut = [(p, k) for p, k in cut]
     allp = [p for p, _ in v.faces] + [p for p, _ in v.cut]
     if allp:
@@ -217,8 +221,55 @@ def views(plan: Plan, rules: dict, which: list[str]) -> list[View]:
     return out
 
 
+DIMS_ROOM = 40  # paper mm left of each view for its height dimensions
+
+
+def height_chains(plan: Plan, rules: dict, v: View, x: float):
+    """Height dimensions down the left of a view, nearest first: openings (sills and heads of the windows and
+    outside doors on the face seen, elevations only), levels (ground, each floor, top) and the overall height."""
+    from .dims import Chain, _uniq
+    from .elements.geom import geoms, placed
+    from .model import Door, OUTSIDE, door_height, window_span
+
+    cfg = rules["dimensions"]
+    scale = rules["drawing"]["scale"]
+    n = storey_count(plan)
+    gl = -plinth(rules)
+    top = elevation(plan, rules, n - 1) + wall_height(plan, rules, n - 1)
+    high = top
+    for s in range(n):
+        for g in placed(geoms(plan, rules, s)):
+            if g.info["bucket"] in ("line", "area") and g.info.get("z_ref") == "top":
+                high = max(high, elevation(plan, rules, s) + max(z1 for _, _, z1 in g.solids) if g.solids else high)
+    levels = _uniq([gl] + [elevation(plan, rules, s) for s in range(n)] + [top, high])
+    rows = []
+    if not v.section:
+        face = {"N": "S", "S": "N", "E": "W", "W": "E"}[v.look]  # the side of the building this elevation shows
+        zs = set(levels)
+        for w in plan.windows:
+            if w.side.upper() == face and plan.has_room(w.room):
+                E = elevation(plan, rules, plan.room(w.room).storey)
+                sill, head = window_span(w, rules)
+                zs |= {E + sill, E + head}
+        for d in plan.doors:
+            if isinstance(d, Door) and d.room_b.lower() == OUTSIDE and (d.side or "").upper() == face and plan.has_room(d.room_a):
+                E = elevation(plan, rules, plan.room(d.room_a).storey)
+                zs |= {E + door_height(d, rules)}
+        ops = _uniq(zs)
+        if len(ops) > len(levels):
+            rows.append(ops)
+    rows.append(levels)
+    if len(levels) > 2:
+        rows.append([levels[0], levels[-1]])
+    out = []
+    for k, at in enumerate(rows):
+        line = x - (cfg["first_offset_mm"] + k * cfg["row_gap_mm"]) * scale
+        out.append(Chain("height", 90, at, line, [x] * len(at), "W"))
+    return out
+
+
 def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
-    from .export import _setup_layers
+    from .export import _dimstyle, _draw_chain, _setup_layers
 
     doc = ezdxf.new("R2018", setup=True, units=units.MM)
     doc.header["$MEASUREMENT"] = 1
@@ -229,6 +280,7 @@ def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
     L = _setup_layers(doc, rules)
     style = doc.styles.add("PLAN", font=rules["text"]["font"])
     style.dxf.height = 0
+    _dimstyle(doc, rules)
     lay = {"line": ("A-ELEV", 7, 25), "far": ("A-ELEV-FAR", 8, 13), "glass": ("A-ELEV-GLAZ", 5, 18), "cut": ("A-SECT-CUT", 7, 50),
            "ground": ("A-ELEV-GRND", 7, 70), "level": ("A-ELEV-LEVL", 3, 18)}
     for name, color, lw in lay.values():
@@ -258,7 +310,8 @@ def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
                 for ring in rings:
                     msp.add_lwpolyline([(px + dx, pz) for px, pz in ring.coords], close=True, dxfattribs={"layer": lay["cut"][0]})
         pad = 1500
-        msp.add_line((x - pad, 0), (x + width + pad, 0), dxfattribs={"layer": lay["ground"][0]})
+        gz = -plinth(rules)
+        msp.add_line((x - pad, gz), (x + width + pad, gz), dxfattribs={"layer": lay["ground"][0]})
         for z, text in v.levels:  # a level mark on the right: a short line, a triangle and the level
             xr = x + width + pad * 0.4
             msp.add_line((x + width + 100, z), (xr + small * 4, z), dxfattribs={"layer": lay["level"][0]})
@@ -266,11 +319,13 @@ def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
             msp.add_solid([(xr, z), (xr - tri / 2, z + tri), (xr + tri / 2, z + tri)], dxfattribs={"layer": lay["level"][0]})
             mt = msp.add_mtext(text, dxfattribs={"layer": lay["level"][0], "style": "PLAN", "char_height": small})
             mt.set_location((xr + small * 4.5, z), attachment_point=4)
+        for c in height_chains(plan, rules, v, x):
+            _draw_chain(msp, c, L, rules)
         mt = msp.add_mtext(v.title, dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th})
-        mt.set_location((x, -th * 2.5), attachment_point=7)
+        mt.set_location((x, -plinth(rules) - th * 2.5), attachment_point=7)
         mt = msp.add_mtext(f"{plan.name.upper()}   ·   SCALE 1:{scale}", dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th * 0.45})
-        mt.set_location((x, -th * 3.2), attachment_point=7)
-        x += width + pad * 2 + small * 40
+        mt.set_location((x, -plinth(rules) - th * 3.2), attachment_point=7)
+        x += width + pad * 2 + small * 40 + DIMS_ROOM * scale
     return doc
 
 

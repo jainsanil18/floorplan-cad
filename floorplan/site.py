@@ -9,7 +9,7 @@ from shapely.geometry import box
 from shapely.ops import unary_union
 
 from .elements.geom import geoms, placed
-from .model import Plan, elevation, storey_count, storey_plan, wall_height
+from .model import Plan, elevation, plinth, storey_count, storey_plan, wall_height
 
 # left and right as seen from the road, standing on the front side and looking at the plot
 SIDES_FROM = {"S": ("S", "N", "W", "E"), "N": ("N", "S", "E", "W"), "E": ("E", "W", "S", "N"), "W": ("W", "E", "N", "S")}
@@ -38,7 +38,8 @@ def outline(plan: Plan, rules: dict, s: int | None = None):
 
 
 def height(plan: Plan, rules: dict) -> float:
-    """Top of the building above the ground floor: the top storey's walls, or anything built higher (a parapet)."""
+    """Top of the building above the ground outside: the plinth, then the top storey's walls or anything built
+    higher (a parapet)."""
     n = storey_count(plan)
     top = elevation(plan, rules, n - 1) + wall_height(plan, rules, n - 1)
     for s in range(n):
@@ -46,7 +47,7 @@ def height(plan: Plan, rules: dict) -> float:
         for g in placed(geoms(plan, rules, s)):
             for _, _, z1 in g.solids:
                 top = max(top, E + z1)
-    return top
+    return top + plinth(rules)
 
 
 def summary(plan: Plan, rules: dict) -> dict | None:
@@ -101,6 +102,6 @@ def site_issues(plan: Plan, rules: dict) -> list[tuple[str, str, str, str]]:
         out.append(("error", "site-coverage", "plan", f"ground coverage is {s['coverage_pct']:.1f}% of the plot, more than "
                                                      f"the {float(c['max_coverage_pct']):.0f}% allowed"))
     if c.get("max_height_mm") and s["height_mm"] > float(c["max_height_mm"]) + 1:
-        out.append(("error", "site-height", "plan", f"the building is {s['height_mm']:.0f} mm high (parapets included), more than "
+        out.append(("error", "site-height", "plan", f"the building is {s['height_mm']:.0f} mm high from the ground (plinth and parapets included), more than "
                                                    f"the {float(c['max_height_mm']):.0f} mm allowed"))
     return out

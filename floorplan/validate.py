@@ -70,6 +70,14 @@ def validate(plan: Plan, rules: dict) -> list[Issue]:
     issues += _building_issues(plan, rules)
     issues += [Issue(*i) for i in element_issues(plan, rules)]
     issues += [Issue(*i) for i in site_issues(plan, rules)]
+    if plan.dimensions:
+        from .dims import own_ends
+
+        for d in plan.dimensions:
+            try:
+                own_ends(plan, rules, d)
+            except ValueError as e:
+                issues.append(Issue("warning", "dimension-end", d.id, f"left off the drawing: {e}; remove it or add it again"))
     return issues
 
 

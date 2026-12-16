@@ -20,7 +20,7 @@ from . import elements as EL
 from .site import summary as site_summary
 from . import furniture as FU
 from .model import (
-    DOOR_STYLES, OUTSIDE, SIDES, WINDOW_STYLES, Door, Element, Furniture, Plan, Room, Section, Stair, Storey, Window, clear_area_m2, clear_size,
+    DOOR_STYLES, OUTSIDE, SIDES, WINDOW_STYLES, Dimension, Door, Element, Furniture, Plan, Room, Section, Stair, Storey, Window, clear_area_m2, clear_size,
     clear_poly, door_height, elevation, floor_to_floor, storey_count, storey_name, storey_plan, window_span,
 )
 from .stairs import SHAPES, stair_geom
@@ -154,6 +154,8 @@ class PlanSession:
             "stairs": [self._stair_summary(st) for st in p.stairs],
             "furniture": [self._furniture_summary(f) for f in p.furniture],
             **({"site": site} if (site := site_summary(p, R)) else {}),
+            **({"dimensions": [{"id": d.id, "from": d.a, "to": d.b, "along": d.along, "storey": d.storey} for d in p.dimensions]}
+               if p.dimensions else {}),
             **({"sections": [{"id": c.id, "label": c.label, **({"x": c.x} if c.x is not None else {"y": c.y}), "look": c.look}
                              for c in p.sections]} if p.sections else {}),
             **({"elements": [self._element_summary(e, grid) for e in p.elements],
@@ -664,16 +666,16 @@ class PlanSession:
         out["element"] = self._element_summary(e)
         return out
 
-    def _item(self, item_id: str) -> Door | Window | Stair | Furniture | Element | Section:
-        for it in [*self.plan.doors, *self.plan.windows, *self.plan.stairs, *self.plan.furniture, *self.plan.elements, *self.plan.sections]:
+    def _item(self, item_id: str) -> Door | Window | Stair | Furniture | Element | Section | Dimension:
+        for it in [*self.plan.doors, *self.plan.windows, *self.plan.stairs, *self.plan.furniture, *self.plan.elements, *self.plan.sections, *self.plan.dimensions]:
             if it.id.lower() == item_id.lower():
                 return it
-        raise KeyError(f"no door, window, stair, furniture, element or section with id {item_id!r}")
+        raise KeyError(f"no door, window, stair, furniture, element, section or dimension with id {item_id!r}")
 
     def update_item(self, item_id: str, **changes) -> dict:
         it = self._item(item_id)
-        if isinstance(it, Section):
-            raise ValueError(f"{it.id} is a section: remove it and add_section again to move it")
+        if isinstance(it, (Section, Dimension)):
+            raise ValueError(f"{it.id} is a {'section' if isinstance(it, Section) else 'dimension'}: remove it and add it again to move it")
         if isinstance(it, Element):
             return self.update_element(it, **{k: v for k, v in changes.items() if k in (
                 "x", "y", "storey", "rotation", "width", "depth", "height", "kind", "label", "over", "room", "side",
@@ -725,6 +727,8 @@ class PlanSession:
             self.plan.elements.remove(it)
         elif isinstance(it, Section):
             self.plan.sections.remove(it)
+        elif isinstance(it, Dimension):
+            self.plan.dimensions.remove(it)
         else:
             self.plan.windows.remove(it)
         return self._after_edit(f"removed {it.id}")
@@ -773,6 +777,28 @@ class PlanSession:
         out = self._after_edit(f"added section {label}-{label}")
         out["section"] = {"id": sec.id, "label": label, **({"x": sec.x} if sec.x is not None else {"y": sec.y}), "look": look,
                           "next": f"preview(view='{label}') to see it"}
+        return out
+
+    def add_dimension(self, a, b, along: str = "auto", offset: float | None = None, storey: int | str | None = None) -> dict:
+        """A dimension of the plan's own between two points or references (dims.resolve); it follows its items."""
+        from .dims import own_ends
+
+        s = self._storey(storey)
+        along = (along or "auto").lower()
+        if along not in ("auto", "x", "y", "aligned"):
+            raise ValueError("along is x, y, aligned or auto")
+        d = Dimension(self.plan.next_id("DIM"), a, b, s, "x", 0.0)
+        (ax, ay), (bx, by) = own_ends(self.plan, self.rules, d)
+        if along == "auto":
+            along = "x" if abs(bx - ax) >= abs(by - ay) and abs(by - ay) < 1 else "y" if abs(bx - ax) < 1 else "aligned"
+        d.along = along
+        length = abs(bx - ax) if along == "x" else abs(by - ay) if along == "y" else ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5
+        if length < 1:
+            raise ValueError(f"the two ends are the same {'x' if along == 'x' else 'y' if along == 'y' else 'point'}: nothing to measure")
+        d.offset = float(offset) if offset is not None else 8.0 * self.rules["drawing"]["scale"]
+        self.plan.dimensions.append(d)
+        out = self._after_edit(f"added dimension {d.id}")
+        out["dimension"] = {"id": d.id, "along": along, "length_mm": round(length, 1), "from": [ax, ay], "to": [bx, by]}
         return out
 
     def _views(self, view: str) -> list[str]:

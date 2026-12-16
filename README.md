@@ -225,8 +225,29 @@ they always match it:
 - **Sections:** the same, beyond the cut line. Walls, slabs, columns, beams and the stair that the line cuts are
   filled.
 
-Both carry a ground line, floor levels (FFL +3.150) and a title. Each export is a DXF of its own
-(`<name>-elevations.dxf`).
+Both carry a ground line, the levels (GROUND -0.450, FFL ±0.000, FFL +3.150, TOP OF WALLS) and a title, with
+height dimensions down the left: the plinth, sills and heads of the windows and outside doors on that face
+(elevations only), each storey and the overall height. Each export is a DXF of its own (`<name>-elevations.dxf`).
+
+## Dimensions and levels
+
+Every plan is dimensioned the way a builder reads it, from the rules' `dimensions` section:
+
+- **Outside each face** (`sides`), three strings, nearest first (`strings`): the openings (every jamb of the
+  windows and outside doors on that face, set out from the walls), the walls (each wall that meets that face) and
+  the overall size. A string with nothing more to say than the next one out is left off.
+- **The grid** (`grid`): with columns, a string between the grid lines beside the bubbles, on the north and east.
+- **Inside** (`internal_openings`): each door in an inside wall set out from the nearer inside face of the room it
+  doesn't swing into. `internal_rooms: true` adds each room's clear width and depth (the labels give them too).
+- **Levels:** levels read from the ground floor (±0.000). `storeys.plinth_mm` (450 by default) is how far the
+  ground floor stands above the ground outside. Each plan has a level mark with its floor's level (FFL +3.150), the
+  ground floor has the ground's (GL -0.450) outside the entrance, and sunken or raised floors show their own level.
+  The plinth is built in 3D and counts toward the building's height.
+
+Short spans lift their text clear of the line. On top of these, `add_dimension(a, b)` adds a dimension of your
+own between two points or references: an element (`C3`), a door or window (`W1`, or a jamb: `W1.start`) or a grid
+line (`grid:2`). It follows its items when they move; if one goes, `validate` warns and the dimension is left off.
+`along` is x, y or aligned (the straight distance); `remove_item` deletes it.
 
 ## Site rules: setbacks, FSI, coverage, height
 
@@ -236,7 +257,7 @@ With a plot (`new_plan` with plot sizes), the rules' `site` section checks the b
 - `setbacks_mm`: front, rear, left and right, as seen from the road;
 - `max_fsi`: the built-up area of every storey over the plot area (also called FAR);
 - `max_coverage_pct`: the ground floor's built-up area over the plot area, as a percentage;
-- `max_height_mm`: to the highest point, parapets included.
+- `max_height_mm`: from the ground outside to the highest point, plinth and parapets included.
 
 Breaking a limit is an error that says by how much. The setbacks are drawn as a dashed buildable area. The ground
 floor's title block shows the plot area, FSI, coverage and height, and `get_plan` returns them.
@@ -583,9 +604,10 @@ uv run floorplan rules            # print the rules in force
   an irregular outline (an L-shaped sofa) is one solid of that outline at the kind's height.
 * 3D doors are shown open at 90° (like the plan symbol), sliding doors closed. Windows have a sill bar
   and a mullion, not a full frame. Door frames and window sills aren't modelled.
-* Dimensions are centreline grid chains on the south and west sides only.
-* Columns sit centred on the point they're given (the helpers use wall centrelines), not flush with a wall face,
-  and they aren't dimensioned. Elements aren't dimensioned either. Room areas don't subtract columns, and the
+* Dimensions are to wall centrelines. Elements and furniture are dimensioned only with `add_dimension`, and
+  strings round an L- or T-shaped room's inside aren't drawn.
+* Columns sit centred on the point they're given (the helpers use wall centrelines), not flush with a wall face.
+  Room areas don't subtract columns, and the
   walling quantity doesn't subtract columns or beams inside the walls.
 * Elevations and sections are line drawings worked out from the 3D model: no shadows, materials or hatching on
   the faces, and furniture is left out. A section is a straight line along x or y, and an elevation leaves out

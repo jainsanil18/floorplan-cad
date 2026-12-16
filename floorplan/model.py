@@ -203,6 +203,20 @@ class Element:
 
 
 @dataclass
+class Dimension:
+    """A dimension of the plan's own, between two points: each [x, y] in plan mm, or a reference that follows its
+    item when it moves: an element's id (its centre, 'C3'), a door's or window's id (its centre; 'W1.start' and
+    'W1.end' for its jambs), or a grid line ('grid:2', 'grid:B'). along: x (horizontal), y (vertical) or aligned
+    (the straight distance). offset: how far the dimension line stands off the first point, plan mm."""
+    id: str
+    a: list | str
+    b: list | str
+    storey: int = 0
+    along: str = "x"
+    offset: float = 800.0
+
+
+@dataclass
 class Section:
     """A section cut through the whole building along a straight line: x = a constant (a north-south cut) or
     y = a constant (east-west), looking one way (look: N/S for a y cut, E/W for an x cut). Its label is the letter on
@@ -227,6 +241,7 @@ class Plan:
     furniture: list[Furniture] = field(default_factory=list)
     elements: list[Element] = field(default_factory=list)
     sections: list[Section] = field(default_factory=list)
+    dimensions: list[Dimension] = field(default_factory=list)
     notes: str = ""
 
     # ---- lookup -------------------------------------------------------------
@@ -240,7 +255,7 @@ class Plan:
         return any(r.name.lower() == name.lower() for r in self.rooms)
 
     def next_id(self, prefix: str) -> str:
-        used = {d.id for d in self.doors} | {w.id for w in self.windows} | {s.id for s in self.stairs} | {f.id for f in self.furniture} | {e.id for e in self.elements} | {s.id for s in self.sections}
+        used = {d.id for d in self.doors} | {w.id for w in self.windows} | {s.id for s in self.stairs} | {f.id for f in self.furniture} | {e.id for e in self.elements} | {s.id for s in self.sections} | {d.id for d in self.dimensions}
         i = 1
         while f"{prefix}{i}" in used:
             i += 1
@@ -264,6 +279,7 @@ class Plan:
             furniture=[Furniture(**x) for x in d.get("furniture", [])],
             elements=[Element(**x) for x in d.get("elements", [])],
             sections=[Section(**x) for x in d.get("sections", [])],
+            dimensions=[Dimension(**x) for x in d.get("dimensions", [])],
             notes=d.get("notes", ""),
         )
 
@@ -297,6 +313,18 @@ def floor_to_floor(plan: Plan, rules: dict, s: int) -> float:
     return float(cfg) if cfg else float(rules["model3d"]["wall_height_mm"] + rules["model3d"]["slab_mm"])
 
 
+def plinth(rules: dict) -> float:
+    """How far the ground floor's level stands above the ground outside, mm."""
+    return float(rules.get("storeys", {}).get("plinth_mm") or 0)
+
+
+def level_text(mm: float) -> str:
+    """A level as drawings write it, in metres from the ground floor's level: +3.150, ±0.000, -0.450."""
+    if abs(mm) < 0.5:
+        return "±0.000"
+    return f"{'+' if mm > 0 else '-'}{abs(mm) / 1000:.3f}"
+
+
 def elevation(plan: Plan, rules: dict, s: int) -> float:
     return sum(floor_to_floor(plan, rules, i) for i in range(s))
 
@@ -321,6 +349,7 @@ def storey_plan(plan: Plan, s: int) -> Plan:
         furniture=[f for f in plan.furniture if f.room.lower() in names],
         elements=[e for e in plan.elements if e.storey == s],
         sections=plan.sections,
+        dimensions=plan.dimensions,
         notes=plan.notes,
     )
 

@@ -21,7 +21,7 @@ site:
   setbacks_mm: { front: 0, rear: 0, left: 0, right: 0 }   # clear distance from each plot edge to the outer wall face
   max_fsi: null         # floor space index (FAR): built-up area of all storeys / plot area, e.g. 1.75
   max_coverage_pct: null  # ground floor's built-up area as a % of the plot, e.g. 60
-  max_height_mm: null   # ground floor level to the highest point built (parapets included), e.g. 15000
+  max_height_mm: null   # the ground outside to the highest point built (plinth and parapets included), e.g. 15000
 
 walls:
   exterior_mm: 230      # one-brick wall
@@ -62,6 +62,11 @@ dimensions:
   first_offset_mm: 12     # paper distance from the outer wall face to the first dimension line
   row_gap_mm: 8           # paper distance between dimension rows
   decimals: 0
+  sides: [S, W, N, E]     # which sides of the building get dimension strings
+  strings: [openings, walls, overall]   # the strings outside each face, nearest first
+  grid: true              # a string between the grid lines, next to the grid's bubbles (N and E)
+  internal_rooms: false   # each room's clear width and depth inside it (the labels also give them)
+  internal_openings: true # each door in an inside wall set out from the nearer inside face of its room
 
 windows:
   default_width_mm: 1200
@@ -110,6 +115,7 @@ room_types:
 # A plan can override any one storey's height.
 storeys:
   floor_to_floor_mm: null
+  plinth_mm: 450           # ground floor level above the ground outside (the plinth); levels read from the ground floor (±0.000)
   sheet_gap_mm: 3000        # gap between storeys laid side by side in the DXF
 
 # Stairs. The engine works out the number of risers from the floor-to-floor height,

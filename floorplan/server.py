@@ -75,6 +75,10 @@ add_section(through='Stair') then preview(view='A'); preview/export(view='elevat
 written on the plan to match the schedules. With a plot, the rules' site section (setbacks, max_fsi,
 max_coverage_pct, max_height_mm) is checked, and get_plan returns the FSI and coverage.
 
+Dimensions and levels are drawn by the engine (rules: dimensions.sides, strings, grid, internal_rooms,
+internal_openings; storeys.plinth_mm for the ground's level). For anything more a builder needs, add_dimension(a, b)
+between points or references ('C3', 'W1.start', 'grid:2'); it follows its items.
+
 More than one storey:
 - add_storey for each floor above the ground floor, then add_room(..., storey=1) etc. Every storey uses
   the same x/y grid; stack rooms over each other so walls line up.
@@ -646,8 +650,8 @@ def update_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W.
 
 
 @tool("Delete a door, window, stair, piece or element", destructive=True)
-def remove_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W... (window), ST... (stair), F... (furniture), an element's (C... for columns, CH... chajjas, B... beams ...) or SEC... (a section).")]) -> str:
-    """Delete one door, window, stair, piece of furniture, element (a column, a beam ...) or section. To delete a whole room, with everything in it, use
+def remove_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W... (window), ST... (stair), F... (furniture), an element's (C... for columns, CH... chajjas, B... beams ...), SEC... (a section) or DIM... (a dimension).")]) -> str:
+    """Delete one door, window, stair, piece of furniture, element (a column, a beam ...), section or dimension. To delete a whole room, with everything in it, use
     remove_room. The plan is saved and re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
     return _j(S.remove_item(item_id))
 
@@ -918,6 +922,25 @@ def preview(dpi: Annotated[int, P("Picture resolution; 110 is usually enough, hi
     path = S.preview(dpi=dpi, view=view)
     s = S.check()
     return [Image(path=str(path)), f"Preview saved to {path}. {s['error_count']} errors, {s['warning_count']} warnings."]
+
+
+END = ("An end: [x, y] in plan mm, or a reference that follows its item when it moves: an element's id ('C3', its "
+       "centre), a door's or window's id ('W1', its centre; 'W1.start' or 'W1.end' for a jamb), or a grid line "
+       "('grid:2', 'grid:B').")
+
+
+@tool("Add a dimension")
+def add_dimension(a: Annotated[list | str, P(END)],
+                  b: Annotated[list | str, P(END)],
+                  along: Annotated[Literal["auto", "x", "y", "aligned"], P("What it measures: x (the horizontal distance), y (vertical) or aligned (the straight distance). auto: x or y when the ends line up, else aligned.")] = "auto",
+                  offset: Annotated[float | None, P("How far the dimension line stands off the first end, plan mm; negative for the other side. Omit for 8 mm on paper.")] = None,
+                  storey: Annotated[int | str | None, P("Which storey's plan it is drawn on (index or name). Omit for the ground floor.")] = None) -> str:
+    """Add a dimension of your own to the plan, on top of the ones the engine draws (strings round the building,
+    door set-out, the grid; the dimensions rules choose those). Use it for what a builder needs and the strings
+    don't give, such as a window from grid line 2 ('grid:2' to 'W1.start') or a column from a wall. Ends given as
+    references follow their items; if an item goes, validate warns and the dimension is left off. Remove it with
+    remove_item(its id). Returns its id and the length it measures now."""
+    return _j(S.add_dimension(a, b, along, offset, storey))
 
 
 @tool("Add a section line")

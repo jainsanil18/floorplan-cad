@@ -144,7 +144,8 @@ def test_glb_round_trips(tmp_path):
     scene = trimesh.load(export_glb(build_model3d(Plan.load(EXAMPLE), R), tmp_path / "m.glb"))
     assert len(scene.geometry) > 20
     lo, hi = scene.bounds
-    assert abs((hi[1] - lo[1]) - (R["model3d"]["wall_height_mm"] + R["model3d"]["slab_mm"]) / 1000) < 0.01  # y is up, metres
+    below = max(R["model3d"]["slab_mm"], R["storeys"]["plinth_mm"])  # the ground slab, or the plinth under it
+    assert abs((hi[1] - lo[1]) - (R["model3d"]["wall_height_mm"] + below) / 1000) < 0.01  # y is up, metres
 
 
 def test_ifc_is_valid_and_complete(tmp_path):

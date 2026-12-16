@@ -12,11 +12,12 @@ from shapely.ops import unary_union
 
 from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
 from .model import (
-    Plan, Window, clear_area_m2, clear_rect, clear_size, footprint, room_type_rules, storey_count, storey_name, storey_plan,
+    Plan, Window, elevation, level_text, clear_area_m2, clear_rect, clear_size, footprint, room_type_rules, storey_count, storey_name, storey_plan,
     window_span,
 )
 from .elements.geom import geoms, joined, placed
 from .elements.point import grid_lines
+from .dims import inside_chains, level_tags, max_reach, outside_chains, own_chains, reach
 from .furniture import plan_lines
 from .site import setback_by_side
 from .site import summary as site_summary
@@ -36,6 +37,25 @@ def ftin(mm: float) -> str:
 
 def feet(rules: dict) -> bool:
     return rules.get("units") == "ft"
+
+
+def _dimstyle(doc, rules: dict) -> None:
+    """The PLAN dimension style: architectural ticks, text above the line, sizes from the rules at paper size."""
+    scale = rules["drawing"]["scale"]
+    dcfg = rules["dimensions"]
+    ds = doc.dimstyles.add("PLAN")
+    ds.dxf.dimtxt = dcfg["text_height_mm"] * scale
+    ds.dxf.dimasz = dcfg["arrow_mm"] * scale
+    ds.dxf.dimexe = 1.5 * scale
+    ds.dxf.dimexo = 1.0 * scale
+    ds.dxf.dimgap = 0.8 * scale
+    ds.dxf.dimtad = 1
+    ds.dxf.dimdec = dcfg["decimals"]
+    ds.dxf.dimtxsty = "PLAN"
+    ds.dxf.dimtih = 0
+    ds.dxf.dimtoh = 0
+    ds.dxf.dimclrd = ds.dxf.dimclre = ds.dxf.dimclrt = 256
+    ds.set_arrows(blk="ARCHTICK")
 
 
 def _setup_layers(doc, rules: dict) -> dict[str, str]:
@@ -93,20 +113,7 @@ def build_dxf(plan: Plan, rules: dict):
     style = doc.styles.add("PLAN", font=rules["text"]["font"])
     style.dxf.height = 0
 
-    dcfg = rules["dimensions"]
-    ds = doc.dimstyles.add("PLAN")
-    ds.dxf.dimtxt = dcfg["text_height_mm"] * scale
-    ds.dxf.dimasz = dcfg["arrow_mm"] * scale
-    ds.dxf.dimexe = 1.5 * scale
-    ds.dxf.dimexo = 1.0 * scale
-    ds.dxf.dimgap = 0.8 * scale
-    ds.dxf.dimtad = 1
-    ds.dxf.dimdec = dcfg["decimals"]
-    ds.dxf.dimtxsty = "PLAN"
-    ds.dxf.dimtih = 0
-    ds.dxf.dimtoh = 0
-    ds.dxf.dimclrd = ds.dxf.dimclre = ds.dxf.dimclrt = 256
-    ds.set_arrows(blk="ARCHTICK")
+    _dimstyle(doc, rules)
 
     n = storey_count(plan)
     fp = footprint(plan)
@@ -116,8 +123,7 @@ def build_dxf(plan: Plan, rules: dict):
             _draw_schedules(msp, plan, rules, L, fp[2] + rules["storeys"]["sheet_gap_mm"], fp[3])
         return doc
     # several storeys: each is a block in its own true coordinates, inserted side by side
-    ext = rules["walls"]["exterior_mm"]
-    margin = ext + 2 * (dcfg["first_offset_mm"] + dcfg["row_gap_mm"]) * scale
+    margin = 2 * max_reach(rules) + 2 * 9 * scale  # the dimensions on both sides, and the grid's bubbles
     pitch = (fp[2] - fp[0]) + margin + rules["storeys"]["sheet_gap_mm"]
     for st in range(n):
         sub = storey_plan(plan, st)
@@ -184,6 +190,8 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
     void = unary_union(holes) if holes else None
     gs = placed(geoms(whole, rules, storey))  # columns, chajjas, shafts, beams, symbols ... of this storey
     cols = joined(gs)  # the columns that join the walls: one outline with them
+    grid = grid_lines(whole, rules) if rules["drawing"].get("grid", True) else None
+    chains = outside_chains(plan, rules, grid)  # the dimension strings round the building
     # --- room fills: the room's rectangle minus the walls (and any stairwell) --
     for r in plan.rooms:
         if r.w <= 0 or r.h <= 0:
@@ -215,7 +223,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
     for poly in polys(walls.union(cols) if cols is not None else walls):  # one outline round walls and columns
         for ring in [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]:
             msp.add_lwpolyline(ring[:-1], close=True, dxfattribs={"layer": L["walls"]})
-    _draw_elements(doc, msp, gs, L, rules, plan)
+    _draw_elements(doc, msp, gs, L, rules, plan, whole)
 
     # --- doors and windows -------------------------------------------------------
     plan_cut = float(rules.get("stairs", {}).get("cut_mm", 1200))
@@ -266,7 +274,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
     if rules["drawing"].get("opening_tags", True):
         _draw_opening_tags(msp, plan, geo, L, rules)
     if whole.sections:
-        _draw_section_marks(msp, whole, L, rules)
+        _draw_section_marks(msp, whole, L, rules, chains)
 
     # --- furniture and fixtures: thin grey lines, under the room labels
     flayer = L.get("furniture") or L["labels"]
@@ -280,7 +288,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
                 msp.add_lwpolyline(pts, close=closed, dxfattribs={"layer": flayer})
 
     if rules["drawing"].get("grid", True):
-        _draw_grid(doc, msp, plan, whole, L, rules)
+        _draw_grid(doc, msp, plan, whole, L, rules, chains)
 
     # --- room labels ------------------------------------------------------------
     base_h = rules["text"]["label_height_mm"] * scale
@@ -303,29 +311,15 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         ext = rules["walls"]["exterior_mm"]
 
         x1, y1, x2, y2 = fp
-        first = ext / 2 + dcfg["first_offset_mm"] * scale
-        gap = dcfg["row_gap_mm"] * scale
-        xs = sorted({round(v, 1) for r in plan.rooms for c in r.cells() for v in (c[0], c[0] + c[2])})
-        ys = sorted({round(v, 1) for r in plan.rooms for c in r.cells() for v in (c[1], c[1] + c[3])})
-
-        text = (lambda a, b: ftin(b - a)) if feet(rules) else (lambda a, b: "<>")
-
-        def hdim(xa, xb, y_line):
-            d = msp.add_linear_dim(base=(xa, y_line), p1=(xa, y1 - ext / 2), p2=(xb, y1 - ext / 2), text=text(xa, xb),
-                                   dimstyle="PLAN", dxfattribs={"layer": L["dims"]})
-            d.render()
-
-        def vdim(ya, yb, x_line):
-            d = msp.add_linear_dim(base=(x_line, ya), p1=(x1 - ext / 2, ya), p2=(x1 - ext / 2, yb), angle=90, text=text(ya, yb),
-                                   dimstyle="PLAN", dxfattribs={"layer": L["dims"]})
-            d.render()
-
-        for a, b in zip(xs, xs[1:]):
-            hdim(a, b, y1 - first)
-        hdim(xs[0], xs[-1], y1 - first - gap)
-        for a, b in zip(ys, ys[1:]):
-            vdim(a, b, x1 - first)
-        vdim(ys[0], ys[-1], x1 - first - gap)
+        for side_chains in chains.values():
+            for c in side_chains:
+                _draw_chain(msp, c, L, rules)
+        for c in inside_chains(plan, rules):
+            _draw_chain(msp, c, L, rules)
+        for c in own_chains(whole, rules, storey):
+            _draw_chain(msp, c, L, rules)
+        for x, y, text in level_tags(plan, whole, rules, storey):
+            _level_tag(msp, x, y, text, L, rules)
 
         # --- plot line and title --------------------------------------------------
         if plan.plot_w and plan.plot_h:
@@ -351,11 +345,11 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
                              + (f" (MAX {site['limits']['max_coverage_pct']}%)" if site.get("limits", {}).get("max_coverage_pct") else "")
                              + f"   ·   HEIGHT {site['height_mm'] / 1000:.2f} m")
             th = rules["text"]["title_height_mm"] * scale
-            ty = y1 - first - 2 * gap - th
+            ty = y1 - max_reach(rules) - dcfg["row_gap_mm"] * scale - th  # level with the other storeys' titles
             mt = msp.add_mtext(lines[0], dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th})
-            mt.set_location((x1 - first - gap, ty), attachment_point=1)
+            mt.set_location((x1 - reach(rules, chains, "W"), ty), attachment_point=1)
             mt = msp.add_mtext("\\P".join(lines[1:]), dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th * 0.45})
-            mt.set_location((x1 - first - gap, ty - th * 1.6), attachment_point=1)
+            mt.set_location((x1 - reach(rules, chains, "W"), ty - th * 1.6), attachment_point=1)
 
 
 def _draw_opening_tags(msp, plan: Plan, geo, L: dict, rules: dict) -> None:
@@ -399,7 +393,54 @@ def _draw_setbacks(msp, plan: Plan, L: dict, rules: dict) -> None:
         mt.set_location(at, attachment_point=5)
 
 
-def _draw_section_marks(msp, whole: Plan, L: dict, rules: dict) -> None:
+def _level_tag(msp, x: float, y: float, text: str, L: dict, rules: dict) -> None:
+    """A level mark: a small circle, its quarters filled opposite, and the level beside it."""
+    scale = rules["drawing"]["scale"]
+    r = 1.4 * scale
+    lay = L["dims"]
+    msp.add_circle((x, y), r, dxfattribs={"layer": lay})
+    for a0 in (0, 180):
+        h = msp.add_hatch(color=256, dxfattribs={"layer": lay})
+        pts = [(x, y)] + [(x + r * math.cos(math.radians(a)), y + r * math.sin(math.radians(a))) for a in range(a0, a0 + 91, 15)]
+        h.paths.add_polyline_path(pts, is_closed=True)
+    mt = msp.add_mtext(text, dxfattribs={"layer": lay, "style": "PLAN", "char_height": rules["dimensions"]["text_height_mm"] * scale})
+    mt.set_location((x + r * 1.6, y), attachment_point=4)
+
+
+def _draw_chain(msp, c, L: dict, rules: dict) -> None:
+    """One chain of linked dimensions. Text too long for its span moves out past the dimension line, alternating
+    sides of the span's middle, so neighbouring short spans don't overprint."""
+    scale = rules["drawing"]["scale"]
+    th = rules["dimensions"]["text_height_mm"] * scale
+    if c.angle == -1:  # an aligned dimension: the straight distance between two points
+        (ax, ay), (bx, by) = c.pts
+        d = msp.add_aligned_dim(p1=(ax, ay), p2=(bx, by), distance=c.line, dimstyle="PLAN", dxfattribs={"layer": L["dims"]},
+                                text=ftin(math.hypot(bx - ax, by - ay)) if feet(rules) else "<>")
+        d.render()
+        return
+    out = -1 if c.side in ("S", "W") else 1
+    short = 0
+    for k, (a, b) in enumerate(c.spans):
+        fa, fb = c.feet[c.at.index(a)], c.feet[c.at.index(b)]
+        text = ftin(b - a) if feet(rules) else "<>"
+        if c.angle == 0:
+            d = msp.add_linear_dim(base=(a, c.line), p1=(a, fa), p2=(b, fb), text=text, dimstyle="PLAN",
+                                   dxfattribs={"layer": L["dims"]})
+        else:
+            d = msp.add_linear_dim(base=(c.line, a), p1=(fa, a), p2=(fb, b), angle=90, text=text, dimstyle="PLAN",
+                                   dxfattribs={"layer": L["dims"]})
+        width = len(ftin(b - a) if feet(rules) else f"{b - a:.0f}") * th * 0.75
+        if b - a < width + th:
+            short += 1
+            lift = th * (1.4 if short % 2 else 2.8) * out
+            mid = (a + b) / 2
+            d.set_location((mid, c.line + lift) if c.angle == 0 else (c.line + lift, mid), leader=False)
+        else:
+            short = 0
+        d.render()
+
+
+def _draw_section_marks(msp, whole: Plan, L: dict, rules: dict, chains: dict | None = None) -> None:
     """Each section's cut line across the building, with a bubble at each end holding its letter and an arrow
     showing which way it looks (section A-A)."""
     fp = footprint(whole)
@@ -408,14 +449,15 @@ def _draw_section_marks(msp, whole: Plan, L: dict, rules: dict) -> None:
     scale = rules["drawing"]["scale"]
     layer = L.get("section") or L["labels"]
     r = 4.0 * scale
-    reach = rules["walls"]["exterior_mm"] + 20 * scale  # past the grid's bubbles
+    out = max(reach(rules, chains or {}, s) for s in ("S", "W", "N", "E"))
+    reach_ = out + 12 * scale  # past the dimensions and the grid's bubbles
     look = {"N": (0, 1), "S": (0, -1), "E": (1, 0), "W": (-1, 0)}
     for sec in whole.sections:
         dx, dy = look[sec.look]
         if sec.y is not None:
-            a, b = (fp[0] - reach, sec.y), (fp[2] + reach, sec.y)
+            a, b = (fp[0] - reach_, sec.y), (fp[2] + reach_, sec.y)
         else:
-            a, b = (sec.x, fp[1] - reach), (sec.x, fp[3] + reach)
+            a, b = (sec.x, fp[1] - reach_), (sec.x, fp[3] + reach_)
         msp.add_line(a, b, dxfattribs={"layer": layer})
         for end, out in ((a, -1), (b, 1)):
             c = (end[0] + (out * r if sec.y is not None else 0), end[1] + (out * r if sec.x is not None else 0))
@@ -471,7 +513,7 @@ def _element_layer(doc, name: str) -> str:
     return name
 
 
-def _draw_elements(doc, msp, gs, L: dict, rules: dict, plan: Plan | None = None) -> None:
+def _draw_elements(doc, msp, gs, L: dict, rules: dict, plan: Plan | None = None, whole: Plan | None = None) -> None:
     """Every element of the storey, on its kind's layer: its outline (a column's is part of the walls' outline),
     filled as its kind says (solid, hatch, outline, or dashed when it is above the plan's cut), a sunken or
     raised floor's level, a shaft's cross, a symbol's strokes, and each element's tag beside it."""
@@ -507,7 +549,8 @@ def _draw_elements(doc, msp, gs, L: dict, rules: dict, plan: Plan | None = None)
         if g.level is not None:  # a sunken or raised floor: its level, as on drawings
             off = g.level[1]
             cx, cy = g.level[0].representative_point().coords[0]
-            mt = msp.add_mtext(f"FFL {'+' if off > 0 else '-'}{abs(off):.0f}", dxfattribs={"layer": layer, "style": "PLAN", "char_height": th})
+            lv = elevation(whole, rules, g.el.storey) + off if whole is not None else off
+            mt = msp.add_mtext(f"FFL {level_text(lv)}", dxfattribs={"layer": layer, "style": "PLAN", "char_height": th})
             mt.set_location((cx, cy - th * 1.5), attachment_point=5)
         if info["bucket"] == "symbol" or g.poly is None:
             continue
@@ -526,7 +569,7 @@ def _draw_elements(doc, msp, gs, L: dict, rules: dict, plan: Plan | None = None)
         mt.set_location(at, attachment_point=att)
 
 
-def _draw_grid(doc, msp, plan: Plan, whole: Plan, L: dict, rules: dict) -> None:
+def _draw_grid(doc, msp, plan: Plan, whole: Plan, L: dict, rules: dict, chains: dict | None = None) -> None:
     """The structural grid: a chain line through each row of columns, with a numbered or lettered bubble at
     the top (1, 2, 3 ...) and on the right (A, B, C ...), clear of the dimensions on the other two sides."""
     grid = grid_lines(whole, rules)
@@ -537,8 +580,10 @@ def _draw_grid(doc, msp, plan: Plan, whole: Plan, L: dict, rules: dict) -> None:
     layer = L.get("grid") or L["dims"]
     ext = rules["walls"]["exterior_mm"]
     r = 4.5 * scale  # a 9 mm bubble on paper
-    reach = ext / 2 + 6 * scale
-    x1, y1, x2, y2 = fp[0] - reach, fp[1] - reach, fp[2] + reach, fp[3] + reach
+    gap = 2 * scale
+    x1, y1 = fp[0] - ext / 2 - 6 * scale, fp[1] - ext / 2 - 6 * scale  # the lines stop short on the dimensioned sides
+    x2 = fp[2] + max(reach(rules, chains or {}, "E"), ext / 2 + 4 * scale) + gap
+    y2 = fp[3] + max(reach(rules, chains or {}, "N"), ext / 2 + 4 * scale) + gap
     th = 3.5 * scale
 
     def bubble(cx, cy, text):
