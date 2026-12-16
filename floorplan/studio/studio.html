@@ -441,7 +441,7 @@ function renderMid() {
     return renderFilesList();
   }
   const p = S.project;
-  $('midhead').innerHTML = `<b title="${esc(p.name)}">${esc(p.name)}</b><span class="pill">${p.source ? 'from ' + esc(p.source) : 'empty, Claude draws it'}</span><span class="pill">Rules: ${esc(p.rules)}</span>`;
+  $('midhead').innerHTML = `<b title="${esc(p.name)}">${esc(p.name)}</b>${p.source ? `<span class="pill">from ${esc(p.source)}</span>` : F?.groups?.length ? '' : '<span class="pill">empty, Claude draws it</span>'}<span class="pill">Rules: ${esc(p.rules)}</span>`;
   for (const [id, t] of [['t-files', 'files'], ['t-mat', 'materials'], ['t-rules', 'rules']]) $(id).setAttribute('aria-selected', t === mtab);
   if (mtab === 'files') renderFilesList();
   else if (mtab === 'materials') renderPicks();
