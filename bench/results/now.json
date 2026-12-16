@@ -1,0 +1,209 @@
+{
+ "label": "now",
+ "package": "C:\\Users\\jains\\AppData\\Local\\Temp\\claude\\s\\366430505142\\scratchpad\\floorplan-cad\\floorplan",
+ "probes": {
+  "core_house": {
+   "group": "Core",
+   "title": "A furnished-free house: rooms, doors, windows, rule check, clean DXF",
+   "status": "pass",
+   "detail": "119 entities",
+   "seconds": 0.61
+  },
+  "core_storeys": {
+   "group": "Core",
+   "title": "Two storeys with a staircase",
+   "status": "pass",
+   "detail": "",
+   "seconds": 1.75
+  },
+  "core_3d": {
+   "group": "Core",
+   "title": "3D files: GLB and IFC",
+   "status": "pass",
+   "detail": "",
+   "seconds": 1.01
+  },
+  "grid": {
+   "group": "Drawings",
+   "title": "Columns and a structural grid with bubbles",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.7
+  },
+  "schedules": {
+   "group": "Drawings",
+   "title": "Door and window schedules, quantities",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.22
+  },
+  "elevations": {
+   "group": "Drawings",
+   "title": "Elevations (all four sides)",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.67
+  },
+  "section": {
+   "group": "Drawings",
+   "title": "A section through the building",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.65
+  },
+  "site": {
+   "group": "Drawings",
+   "title": "Site rules: setbacks, FSI, coverage",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.06
+  },
+  "dims_sides": {
+   "group": "Dimensions",
+   "title": "Dimension strings on all four sides",
+   "status": "pass",
+   "detail": "80 dimensions",
+   "seconds": 0.63
+  },
+  "dims_openings": {
+   "group": "Dimensions",
+   "title": "Opening set-out (window jambs dimensioned)",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.49
+  },
+  "dims_levels": {
+   "group": "Dimensions",
+   "title": "Level marks and plinth (FFL ±0.000, GL)",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.51
+  },
+  "dims_heights": {
+   "group": "Dimensions",
+   "title": "Height dimensions on elevations",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.49
+  },
+  "dims_own": {
+   "group": "Dimensions",
+   "title": "Claude's own dimension that follows a window",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.25
+  },
+  "render_elevation": {
+   "group": "Presentation",
+   "title": "Rendered elevation: tones and 45° shadows",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.75
+  },
+  "sun_study": {
+   "group": "Presentation",
+   "title": "Sun study: sun path shadows by the hour",
+   "status": "pass",
+   "detail": "09:00 alt 29°, 12:00 alt 48°, 15:00 alt 28°",
+   "seconds": 1.61
+  },
+  "presentation_plan": {
+   "group": "Presentation",
+   "title": "Presentation plan: floor finishes, shadows, no clutter",
+   "status": "fail",
+   "detail": "ToolError: style is line (the usual drawing) or render (elevations and sections in colour, with shadows)",
+   "seconds": 0.23
+  },
+  "sheet_pdf": {
+   "group": "Presentation",
+   "title": "Presentation sheet as PDF (plan, elevations, section, 3D)",
+   "status": "fail",
+   "detail": "ToolError: elevations and sections export as DXF",
+   "seconds": 0.18
+  },
+  "polygon_room": {
+   "group": "Geometry",
+   "title": "A room of any outline (a polygon)",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.35
+  },
+  "angled_window": {
+   "group": "Geometry",
+   "title": "A window on an angled wall",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.11
+  },
+  "angled_door": {
+   "group": "Geometry",
+   "title": "A door in an angled wall between two rooms",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.21
+  },
+  "gable_roof": {
+   "group": "Geometry",
+   "title": "A gable roof",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.68
+  },
+  "hip_roof": {
+   "group": "Geometry",
+   "title": "A hip roof",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.31
+  },
+  "curved_wall": {
+   "group": "Geometry",
+   "title": "A curved wall",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.34
+  },
+  "curved_window": {
+   "group": "Geometry",
+   "title": "A window in a curved wall",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.19
+  },
+  "spiral": {
+   "group": "Geometry",
+   "title": "A spiral stair",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.71
+  },
+  "winder": {
+   "group": "Geometry",
+   "title": "A stair with winders",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.36
+  },
+  "ramp": {
+   "group": "Geometry",
+   "title": "A ramp",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.54
+  },
+  "lift": {
+   "group": "Geometry",
+   "title": "A lift through the storeys",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.29
+  },
+  "perf": {
+   "group": "Speed",
+   "title": "A 24-room, two-storey plan: build, check, DXF, 3D, elevations",
+   "status": "pass",
+   "detail": "plan + 3D 0.88 s, elevations 0.70 s",
+   "seconds": 4.63
+  }
+ }
+}

@@ -38,7 +38,7 @@ Claude ──MCP tool calls──▶ floorplan-mcp
 `get_rules` · `new_plan` · `open_plan` · `import_dxf` · `save_plan` · `get_plan` · `add_storey` · `add_room` · `add_stair` ·
 `update_room` · `extend_room` · `remove_room_part` · `remove_room` · `add_door` · `add_window` · `add_furniture` ·
 `update_furniture` · `list_furniture_kinds` · `add_furniture_kind` · `list_element_kinds` · `define_element_kind` ·
-`add_element` · `remove_kind` · `update_item` · `remove_item` · `add_section` · `schedule` · `validate` · `preview` ·
+`add_element` · `remove_kind` · `update_item` · `remove_item` · `set_roof` · `sun_study` · `add_section` · `schedule` · `validate` · `preview` ·
 `export` · `preview_3d` · `export_3d` · `open_3d` · `open_studio` · `list_files` · `view_file` · `set_rule` ·
 `reset_rule` · `save_rules_file` · `list_materials` · `set_finish` · `add_material` · `update_material` ·
 `delete_material`
@@ -229,6 +229,65 @@ Both carry a ground line, the levels (GROUND -0.450, FFL ±0.000, FFL +3.150, TO
 height dimensions down the left: the plinth, sills and heads of the windows and outside doors on that face
 (elevations only), each storey and the overall height. Each export is a DXF of its own (`<name>-elevations.dxf`).
 
+### Rendered elevations and sections
+
+`style="render"` on `preview` or `export` (with `view=`) draws them in colour for a presentation:
+
+- **Tones:** each face is filled in its material's colour, a little darker the further back it is. A roof's
+  slopes are lit by their angle to the light, so a hip's sides differ. Layer `A-ELEV-TONE`.
+- **Cast shadows:** by the draughtsman's convention, light from over your left shoulder at 45°. Whatever stands
+  proud of a face throws a shadow as far down and to the right as it stands out: eaves, chajjas, window reveals,
+  balconies, a section's cut walls. Layer `A-ELEV-SHAD`, translucent.
+
+The line work goes on top, so the drawing still reads in black and white. The file is `<name>-<view>-render.dxf`.
+
+| South and east elevations, rendered | Section A-A, rendered |
+|---|---|
+| ![](examples/render-house-south-east-render.png) | ![](examples/render-house-a-render.png) |
+
+## Roofs
+
+`set_roof(kind, pitch_deg, overhang_mm)` puts a pitched roof over the top storey, on any footprint:
+
+- **gable:** two slopes and gable walls under the ends.
+- **hip:** slopes on every side.
+- **shed:** one slope, falling the way `falls=` says.
+- **flat:** takes the pitched roof off again.
+
+An L, T or U plan gets valleys where its wings meet, and a room with slanting or curved walls gets a slope off
+each wall. `ridge=` picks the way the ridge runs (the long way by default). The eaves sit an overhang out from the
+outer face of the walls and drop by the pitch over it.
+
+The roof is in all the outputs:
+
+- **Elevations and sections:** EAVES and RIDGE levels instead of TOP OF WALLS.
+- **View `roof`:** a roof plan with the ridges, hips and valleys, the slopes' arrows and pitch.
+- **Plans:** the top floor shows the eaves overhead as a dashed line (layer `A-ROOF-OTLN`).
+- **3D and IFC:** an `IfcRoof` made of one `IfcSlab` (ROOF) per slope, and the gable walls.
+
+The rules' `roof` section sets the default pitch, overhang and thickness, and the pitch range `validate` allows.
+The site's height check counts the ridge.
+
+## Sun study
+
+`sun_study(latitude, longitude, date, times)` works out where the sun is at each time on that day and the shadow the
+whole building casts on the ground then, from the 3D model. That includes the roof, chajjas, balconies and site
+works.
+
+For each hour it returns:
+
+- the sun's altitude and azimuth;
+- the shadow's area on the ground outside the building;
+- how far the shadow reaches.
+
+It also draws a site plan with every hour's shadow in its own colour (one DXF layer per hour) and a ray toward the
+sun.
+
+The times are local solar time (noon is when the sun is highest). Give `utc_offset_hours` (5.5 for India) to read
+them as clock time. Give `north_deg` when north isn't the top of the drawing.
+
+![Sun study on the winter solstice in Mumbai](examples/render-house-sun-2026-12-21.png)
+
 ## Dimensions and levels
 
 Every plan is dimensioned the way a builder reads it, from the rules' `dimensions` section:
@@ -262,6 +321,29 @@ With a plot (`new_plan` with plot sizes), the rules' `site` section checks the b
 Breaking a limit is an error that says by how much. The setbacks are drawn as a dashed buildable area. The ground
 floor's title block shows the plot area, FSI, coverage and height, and `get_plan` returns them.
 
+## Rooms of any shape
+
+`add_room` can take an `outline` instead of `x`, `y`, `width` and `depth`: the room's corners, anticlockwise or
+clockwise. A third number on a corner, the bulge, curves the wall from that corner to the next. 0 is straight and
+1 is a half circle, as in a DXF polyline. A positive bulge bows outwards and a negative one inwards, whichever
+way round the corners go.
+
+Walls at any angle join each other and the rectangular rooms beside them. Outline rooms work like any other room:
+
+- **Windows** go on a compass side (`N`, `NE`, `E`, ... `NW`): the wall facing closest to it. Or give `edge:<n>`
+  for the wall from corner n. A window on a curved wall follows the curve, one pane per facet.
+- **Doors** need a straight wall.
+- **The rule check, areas, furniture zones, stairs, 3D, IFC** all use the real outline.
+- **Dimensions:** an aligned dimension along each slanting outside wall, and a radius for each curved one.
+
+`get_plan` lists each outline room's walls with their edge numbers.
+
+```python
+add_room("Bay", "living", outline=[[0, 0], [6000, 0], [6000, 4000, 0.4], [0, 4000]])  # curved north wall
+add_room("Study", "study", outline=[[6000, 0], [9000, 0], [10500, 2500], [9000, 4000], [6000, 4000]])  # a bay
+add_window("Study", "NE", width=1500)
+```
+
 ## Storeys and stairs
 
 `add_storey` stacks a floor on top; `add_room(..., storey=1)` puts rooms on it, on the same x/y grid.
@@ -274,6 +356,18 @@ A stair goes in a `staircase` room with `add_stair(room, direction, shape, side)
   landing is left there.
 * **First flight** (optional, U and L): risers in the first flight. By default the flights are
   split evenly.
+* **Winders** (optional, U and L): tapered steps that fan round the inside corner instead of the landing
+  (3 for an L, 6 for a U). Each winder is a riser, so the stair needs less room.
+
+`shape="spiral"` builds wedge treads round a central column, filling a square room. `add_stair` checks the
+headroom under the turn above, and the IFC calls it a `SPIRAL_STAIR`.
+
+**Ramps and lifts** are elements:
+
+- `add_element(kind="ramp", ...)`: slopes from the ground outside up to the floor. The rules' `ramps` section
+  checks that it is no steeper than 1 in 12 and wide enough.
+- `add_element(kind="lift", ...)`: a shaft through every storey, with an overrun above the roof and a hole in
+  each slab. It is marked `LIFT` on every plan and is an `IfcTransportElement` (ELEVATOR).
 
 The engine works out the steps from the floor-to-floor height and the `stairs` rules. The house
 in `examples/` has 3150 mm floor to floor, which gives 17 risers of 185 mm with 250 mm treads.
@@ -594,12 +688,14 @@ uv run floorplan rules            # print the rules in force
 
 ## Limits of this first version
 
-* Rooms are made of rectangles: L, T and U shapes work, but not angled or curved walls.
-* Stairs are rectangular-stepped U, L or straight with flat treads: no winders, spirals, nosings or
-  stringers, and the step solids run down to the floor (no open risers). A stair fills its room
-  from one end; it can't sit in a corner of a bigger room.
-* Every storey must sit within the same grid. Roofs are flat slabs (`roof_slab`); there are no pitched roofs or
-  split levels beyond sunken or raised parts of a floor.
+* Rooms with an outline can't be stretched with `extend_room` or `width=`/`depth=`. Give them a new outline instead.
+  Doors need a straight wall. `import_dxf` still reads only walls running along x and y.
+* Stairs have flat treads: no nosings or stringers. The step solids run down to the floor (no open risers).
+  A stair fills its room from one end; it can't sit in a corner of a bigger room.
+* Every storey must sit within the same grid. There are no split levels beyond sunken or raised parts of a floor.
+* There is one roof, over the top storey. A lower wing of a stepped building gets no roof of its own unless you
+  give it a `roof_slab`. Gable roofs on an L or T plan carry each wing's ridge through to its gable ends, rather
+  than hipping where the wings meet. Dormers, skylights and roof tiles aren't modelled.
 * Furniture is rectangular blocks, cylinders and simple shapes, not detailed models; an imported piece with
   an irregular outline (an L-shaped sofa) is one solid of that outline at the kind's height.
 * 3D doors are shown open at 90° (like the plan symbol), sliding doors closed. Windows have a sill bar
@@ -609,9 +705,12 @@ uv run floorplan rules            # print the rules in force
 * Columns sit centred on the point they're given (the helpers use wall centrelines), not flush with a wall face.
   Room areas don't subtract columns, and the
   walling quantity doesn't subtract columns or beams inside the walls.
-* Elevations and sections are line drawings worked out from the 3D model: no shadows, materials or hatching on
-  the faces, and furniture is left out. A section is a straight line along x or y, and an elevation leaves out
-  site works more than 1.5 m outside the building, such as a compound wall.
+* Elevations and sections are worked out from the 3D model. Furniture is left out of them.
+  A section is a straight line along x or y, and an elevation leaves out site works more than 1.5 m outside the
+  building, such as a compound wall.
+* Rendered views use the 45° convention, not the real sun, and only faces square to you take shadows. The sun
+  study's shadows fall on flat ground: not on the building itself, a sloping site or the neighbours.
+* There is no presentation plan (floor finishes and shadows on the plan) and no PDF sheet yet.
 * The quantities are a first estimate for a quantity surveyor to check, not a priced bill.
 * Labels in very small rooms can overlap a door swing.
 * The IFC passes ifcopenshell's schema validation and its geometry builds, but has not been opened

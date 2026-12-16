@@ -1,0 +1,209 @@
+{
+ "label": "v0.3.5",
+ "package": "C:\\Users\\jains\\AppData\\Local\\Temp\\claude\\s\\095476757555\\scratchpad\\baseline-v035\\floorplan",
+ "probes": {
+  "core_house": {
+   "group": "Core",
+   "title": "A furnished-free house: rooms, doors, windows, rule check, clean DXF",
+   "status": "pass",
+   "detail": "67 entities",
+   "seconds": 0.45
+  },
+  "core_storeys": {
+   "group": "Core",
+   "title": "Two storeys with a staircase",
+   "status": "pass",
+   "detail": "",
+   "seconds": 1.61
+  },
+  "core_3d": {
+   "group": "Core",
+   "title": "3D files: GLB and IFC",
+   "status": "pass",
+   "detail": "",
+   "seconds": 0.96
+  },
+  "grid": {
+   "group": "Drawings",
+   "title": "Columns and a structural grid with bubbles",
+   "status": "missing",
+   "detail": "no tool add_element",
+   "seconds": 0.2
+  },
+  "schedules": {
+   "group": "Drawings",
+   "title": "Door and window schedules, quantities",
+   "status": "missing",
+   "detail": "no tool schedule",
+   "seconds": 0.19
+  },
+  "elevations": {
+   "group": "Drawings",
+   "title": "Elevations (all four sides)",
+   "status": "missing",
+   "detail": "export: export() got an unexpected keyword argument 'view'",
+   "seconds": 0.18
+  },
+  "section": {
+   "group": "Drawings",
+   "title": "A section through the building",
+   "status": "missing",
+   "detail": "no tool add_section",
+   "seconds": 0.12
+  },
+  "site": {
+   "group": "Drawings",
+   "title": "Site rules: setbacks, FSI, coverage",
+   "status": "fail",
+   "detail": "no FSI in the plan's summary",
+   "seconds": 0.05
+  },
+  "dims_sides": {
+   "group": "Dimensions",
+   "title": "Dimension strings on all four sides",
+   "status": "fail",
+   "detail": "no strings on the north and east",
+   "seconds": 0.34
+  },
+  "dims_openings": {
+   "group": "Dimensions",
+   "title": "Opening set-out (window jambs dimensioned)",
+   "status": "fail",
+   "detail": "too few dimensions to set out the openings",
+   "seconds": 0.41
+  },
+  "dims_levels": {
+   "group": "Dimensions",
+   "title": "Level marks and plinth (FFL ±0.000, GL)",
+   "status": "fail",
+   "detail": "no level marks",
+   "seconds": 0.31
+  },
+  "dims_heights": {
+   "group": "Dimensions",
+   "title": "Height dimensions on elevations",
+   "status": "missing",
+   "detail": "export: export() got an unexpected keyword argument 'view'",
+   "seconds": 0.18
+  },
+  "dims_own": {
+   "group": "Dimensions",
+   "title": "Claude's own dimension that follows a window",
+   "status": "missing",
+   "detail": "no tool add_dimension",
+   "seconds": 0.18
+  },
+  "render_elevation": {
+   "group": "Presentation",
+   "title": "Rendered elevation: tones and 45° shadows",
+   "status": "missing",
+   "detail": "no tool add_element",
+   "seconds": 0.2
+  },
+  "sun_study": {
+   "group": "Presentation",
+   "title": "Sun study: sun path shadows by the hour",
+   "status": "missing",
+   "detail": "no tool sun_study",
+   "seconds": 0.2
+  },
+  "presentation_plan": {
+   "group": "Presentation",
+   "title": "Presentation plan: floor finishes, shadows, no clutter",
+   "status": "missing",
+   "detail": "export: export() got an unexpected keyword argument 'style'",
+   "seconds": 0.24
+  },
+  "sheet_pdf": {
+   "group": "Presentation",
+   "title": "Presentation sheet as PDF (plan, elevations, section, 3D)",
+   "status": "missing",
+   "detail": "no tool add_section",
+   "seconds": 0.11
+  },
+  "polygon_room": {
+   "group": "Geometry",
+   "title": "A room of any outline (a polygon)",
+   "status": "missing",
+   "detail": "add_room: add_room() got an unexpected keyword argument 'outline'",
+   "seconds": 0.05
+  },
+  "angled_window": {
+   "group": "Geometry",
+   "title": "A window on an angled wall",
+   "status": "missing",
+   "detail": "add_room: add_room() got an unexpected keyword argument 'outline'",
+   "seconds": 0.05
+  },
+  "angled_door": {
+   "group": "Geometry",
+   "title": "A door in an angled wall between two rooms",
+   "status": "missing",
+   "detail": "add_room: add_room() got an unexpected keyword argument 'outline'",
+   "seconds": 0.06
+  },
+  "gable_roof": {
+   "group": "Geometry",
+   "title": "A gable roof",
+   "status": "missing",
+   "detail": "no tool set_roof",
+   "seconds": 0.19
+  },
+  "hip_roof": {
+   "group": "Geometry",
+   "title": "A hip roof",
+   "status": "missing",
+   "detail": "no tool set_roof",
+   "seconds": 0.18
+  },
+  "curved_wall": {
+   "group": "Geometry",
+   "title": "A curved wall",
+   "status": "missing",
+   "detail": "add_room: add_room() got an unexpected keyword argument 'outline'",
+   "seconds": 0.05
+  },
+  "curved_window": {
+   "group": "Geometry",
+   "title": "A window in a curved wall",
+   "status": "missing",
+   "detail": "add_room: add_room() got an unexpected keyword argument 'outline'",
+   "seconds": 0.05
+  },
+  "spiral": {
+   "group": "Geometry",
+   "title": "A spiral stair",
+   "status": "fail",
+   "detail": "ToolError: shape must be one of ('straight', 'U', 'L')",
+   "seconds": 0.11
+  },
+  "winder": {
+   "group": "Geometry",
+   "title": "A stair with winders",
+   "status": "missing",
+   "detail": "add_stair: add_stair() got an unexpected keyword argument 'winders'",
+   "seconds": 0.12
+  },
+  "ramp": {
+   "group": "Geometry",
+   "title": "A ramp",
+   "status": "missing",
+   "detail": "no tool add_element",
+   "seconds": 0.11
+  },
+  "lift": {
+   "group": "Geometry",
+   "title": "A lift through the storeys",
+   "status": "missing",
+   "detail": "no tool add_element",
+   "seconds": 0.12
+  },
+  "perf": {
+   "group": "Speed",
+   "title": "A 24-room, two-storey plan: build, check, DXF, 3D, elevations",
+   "status": "pass",
+   "detail": "plan + 3D 0.64 s (no elevations)",
+   "seconds": 3.11
+  }
+ }
+}
