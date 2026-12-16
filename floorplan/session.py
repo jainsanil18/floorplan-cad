@@ -339,7 +339,7 @@ class PlanSession:
 
     def add_stair(self, room: str, direction: str, shape: str = "U", side: str = "left",
                   width: float | None = None, tread: float | None = None, start: float | None = None,
-                  first_flight: int | None = None) -> dict:
+                  first_flight: int | None = None, winders: bool = False) -> dict:
         r = self.plan.room(room)
         if direction.upper() not in SIDES:
             raise ValueError("direction must be N, S, E or W: the way you walk up the first flight")
@@ -347,9 +347,11 @@ class PlanSession:
             raise ValueError(f"shape must be one of {SHAPES}")
         if side.lower() not in ("left", "right"):
             raise ValueError("side must be 'left' or 'right'")
-        st = Stair(self.plan.next_id("ST"), r.name, direction.upper(), {"u": "U", "l": "L"}.get(shape.lower(), "straight"),
+        if winders and shape.lower() not in ("u", "l"):
+            raise ValueError("winders turn a U or L stair; a straight or spiral stair has none")
+        st = Stair(self.plan.next_id("ST"), r.name, direction.upper(), {"u": "U", "l": "L", "spiral": "spiral"}.get(shape.lower(), "straight"),
                    side.lower(), float(width) if width else None, float(tread) if tread else None,
-                   float(start) if start is not None else None, int(first_flight) if first_flight else None)
+                   float(start) if start is not None else None, int(first_flight) if first_flight else None, bool(winders))
         self.plan.stairs.append(st)
         out = self._after_edit(f"added {st.shape} stair {st.id} in {r.name}")
         out["id"] = st.id
@@ -560,6 +562,12 @@ class PlanSession:
             raise ValueError("height must be between -3000 and 30000 mm")
         own = {"point": dict(x=x, y=y), "symbol": dict(x=x, y=y), "wall": dict(over=over, room=room, side=side),
                "area": dict(room=room, rect=rect), "line": dict(path=path, ends=ends)}[b]
+        if b == "area" and x is not None and y is not None and not room and not rect:
+            w_, d_ = float(width or info.get("w") or 0), float(depth or info.get("d") or 0)
+            if not (w_ and d_):
+                raise ValueError(f"a {info['label'].lower()} has no usual size: give width and depth with x, y, or room or rect")
+            own = dict(rect=[round(float(x) - w_ / 2, 1), round(float(y) - d_ / 2, 1), w_, d_])
+            width = depth = None
         given = {k: v for k, v in own.items() if v is not None}
         if at is None:
             need = {"point": "x and y", "symbol": "x and y", "wall": "over (a door or window id) or room and side",
@@ -684,7 +692,7 @@ class PlanSession:
             return self.update_furniture(it.id, **{k: v for k, v in changes.items() if k in (
                 "room", "kind", "against", "position", "x", "y", "facing", "width", "depth", "height", "label")})
         allowed = {"width", "position", "side", "kind", "swing_into", "hinge", "room", "room_a", "room_b",
-                   "direction", "shape", "tread", "start", "first_flight", "style", "height", "sill", "part"}
+                   "direction", "shape", "tread", "start", "first_flight", "style", "height", "sill", "part", "winders"}
         for k, v in changes.items():
             if v is None:
                 continue
@@ -708,7 +716,9 @@ class PlanSession:
             if k == "direction":
                 v = v.upper()
             if k == "shape":
-                v = {"u": "U", "l": "L"}.get(v.lower(), "straight")
+                v = {"u": "U", "l": "L", "spiral": "spiral"}.get(v.lower(), "straight")
+            if k == "winders":
+                v = bool(v)
             setattr(it, k, v)
         out = self._after_edit(f"updated {it.id}")
         if isinstance(it, Stair):

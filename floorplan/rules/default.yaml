@@ -121,6 +121,10 @@ storeys:
 # Stairs. The engine works out the number of risers from the floor-to-floor height,
 # so the riser is always at or under max_riser_mm; the checks below catch the rest.
 # Placeholders loosely based on NBC 2016 residential; check your local code.
+ramps:
+  slope_1_in: 12          # no steeper than 1 in this (12: a 450 mm rise needs 5.4 m)
+  min_width_mm: 1200
+
 stairs:
   max_riser_mm: 190
   default_tread_mm: 250     # going (horizontal depth of one step)
@@ -135,6 +139,7 @@ stairs:
   guard_mm: 1000            # height of the guard rail round the stairwell on the floor above
   cut_mm: 1200              # plan cut height: steps above it are dashed on the lower floor
   door_clearance_mm: 600    # a door may not open onto a stair flight or stairwell within this distance
+  min_headroom_mm: 2000     # a spiral stair: from a tread to the underside of the tread a full turn above
 
 # Your own furniture kinds (add_furniture_kind): label, w / d / h in mm, slot (furniture, upholstery, fixtures,
 # plants), parts (boxes and cylinders in fractions of the piece) and plan lines. Empty: only the built-in kinds.

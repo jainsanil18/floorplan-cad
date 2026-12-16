@@ -154,6 +154,7 @@ class Stair:
     tread: float | None = None  # going per step; None = rules default
     start: float | None = None  # mm from the room's start edge to the first step; None = a full landing
     first_flight: int | None = None  # U/L: risers in the first flight; None = half of them
+    winders: bool = False  # U/L: turn on winders (tapered steps round the corner) instead of a landing
 
 
 @dataclass

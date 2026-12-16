@@ -9,9 +9,12 @@ Buckets:
           rising from z above the floor, h tall or up to the floor above.
 - wall:   along a wall, on its outside or inside face, often over a door or window (a chajja, a loft shelf, a sill
           band): d deep from the wall face, h thick, its base z above the floor or above the opening's head or sill.
-- area:   a part of a floor (a sunken toilet, a raised platform, a shaft, a loft or roof slab). mode 'level' drops or
-          raises the floor by offset; 'void' cuts a hole through the floors and slabs up to another storey;
-          'slab' adds a slab h thick at z above the floor (z_ref 'top': at the top of the walls, a roof).
+- area:   a part of a floor (a sunken toilet, a raised platform, a shaft, a loft or roof slab, a ramp, a lift). mode
+          'level' drops or raises the floor by offset; 'void' cuts a hole through the floors and slabs up to another
+          storey; 'slab' adds a slab h thick at z above the floor (z_ref 'top': at the top of the walls, a roof);
+          'ramp' slopes up by offset (0: from the ground outside up to the floor) towards its side; 'lift' is a shaft
+          with walls wall_mm thick round it, a landing door on its side at every storey, overrun_mm above the top.
+          An area with a usual size w x d can also be placed by its centre x, y.
 - line:   a run between points (a beam, a parapet, a railing, a compound wall): w wide, h tall, its base at z above
           the floor (z_ref 'floor'), hanging under the floor above (z_ref 'soffit', a beam) or on top of the walls
           (z_ref 'top', a parapet on a roof slab).
@@ -32,13 +35,14 @@ SHAPES = ("rect", "round")
 PLAN_STYLES = ("solid", "hatch", "outline", "dashed")  # dashed: above the plan's cut, seen from below
 SLOTS = ("walls", "floors", "doors", "glass", "stairs", "rails", "slabs", "furniture", "upholstery", "fixtures")
 IFC_CLASSES = ("IfcColumn", "IfcBeam", "IfcSlab", "IfcRailing", "IfcWall", "IfcMember", "IfcPlate", "IfcCovering",
-               "IfcShadingDevice", "IfcPile", "IfcFooting", "IfcFurniture", "IfcBuildingElementProxy", "none")
+               "IfcShadingDevice", "IfcPile", "IfcFooting", "IfcFurniture", "IfcRamp", "IfcTransportElement",
+               "IfcBuildingElementProxy", "none")
 QUANTITIES = ("count", "length", "area", "volume")
 RESERVED_TAGS = {"D", "W", "F", "ST", "SEC"}  # doors, windows, furniture, stairs and sections use these
 WALL_FACES = ("outside", "inside")
-Z_REFS = {"point": ("floor",), "wall": ("floor", "head", "sill"), "area": ("floor", "top"), "line": ("floor", "soffit", "top"),
+Z_REFS = {"point": ("floor",), "wall": ("floor", "head", "sill"), "area": ("floor", "top", "ground"), "line": ("floor", "soffit", "top"),
           "symbol": ("floor",)}
-AREA_MODES = ("level", "void", "slab")
+AREA_MODES = ("level", "void", "slab", "ramp", "lift")
 LINE_STYLES = ("solid", "rail")
 
 # the checks a kind can ask for (a fixed menu: kinds hold settings, never code)
@@ -87,6 +91,14 @@ KINDS: dict[str, dict] = {
     "shaft": {"bucket": "area", "label": "Shaft", "tag": "SH", "mode": "void", "offset": 0, "z": 0, "h": 0, "z_ref": "floor",
               "plan": "outline", "layer": "A-FLOR-SHFT", "slot": "slabs", "ifc": "none", "quantity": "area",
               "checks": {**DEFAULT_CHECKS, "inside_room": False}},
+    "ramp": {"bucket": "area", "label": "Ramp", "tag": "RA", "mode": "ramp", "offset": 0, "z": 0, "h": 0, "z_ref": "ground",
+             "w": 1200, "d": 5400, "plan": "outline", "layer": "A-RAMP", "slot": "floors", "ifc": "IfcRamp",
+             "quantity": "area", "checks": {**DEFAULT_CHECKS, "inside_building": False, "inside_room": False,
+                                            "clear_of_furniture": False}},
+    "lift": {"bucket": "area", "label": "Lift", "tag": "LF", "mode": "lift", "offset": 0, "z": 0, "h": 0, "z_ref": "floor",
+             "w": 1500, "d": 1700, "wall_mm": 150, "overrun_mm": 1200, "plan": "outline", "layer": "A-LIFT",
+             "slot": "walls", "ifc": "IfcTransportElement", "quantity": "count",
+             "checks": {**DEFAULT_CHECKS, "inside_room": False}},
     "loft_slab": {"bucket": "area", "label": "Loft slab", "tag": "LS", "mode": "slab", "offset": 0, "z": 2100, "h": 75,
                   "z_ref": "floor", "plan": "dashed", "layer": "A-LOFT", "slot": "slabs", "ifc": "IfcSlab",
                   "quantity": "area", "checks": DEFAULT_CHECKS},
@@ -253,6 +265,12 @@ def check_kind(entry: dict) -> dict:
         out["h"] = _num(entry, "h", 0, 3000, "h (the slab's thickness)", default=150 if out["mode"] == "slab" else 0)
         if out["mode"] == "slab" and out["h"] < 10:
             raise ValueError("a 'slab' area needs h, its thickness (10 mm or more)")
+        for key in ("w", "d"):  # a usual size: then it can be placed by its centre
+            if entry.get(key) is not None:
+                out[key] = _num(entry, key, 100, 100000, f"{key} (its usual size)")
+        if out["mode"] == "lift":
+            out["wall_mm"] = _num(entry, "wall_mm", 0, 1000, "wall_mm (the shaft's walls)", default=150)
+            out["overrun_mm"] = _num(entry, "overrun_mm", 0, 6000, "overrun_mm (the shaft above the top floor)", default=1200)
     elif bucket == "line":
         out["w"] = _num(entry, "w", 10, 3000, "w (its width)")
         out["h"] = _num(entry, "h", 10, 30000, "h (its height or depth)")

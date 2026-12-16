@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import trimesh
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
 from . import materials as MAT
@@ -87,6 +87,92 @@ def prism(geom, z0: float, z1: float) -> trimesh.Trimesh | None:
         m.apply_translation((0, 0, z0))
         meshes.append(m)
     return trimesh.util.concatenate(meshes) if meshes else None
+
+
+def stepped_mesh(steps, z0: float) -> trimesh.Trimesh | None:
+    """One closed solid from steps of any outline that tile part of the plan (winders and flights): a top face per
+    step at its height, a bottom at z0, and upright faces only where a step is higher than its neighbour (or the
+    floor). Edges are split where another step's corner lies on them, so neighbours share whole edges."""
+    from shapely.geometry.polygon import orient
+
+    rings = []
+    for st in steps:
+        if st.z <= 0.5:
+            continue
+        p = orient(st.poly.simplify(0.01), 1.0)
+        rings.append((list(p.exterior.coords)[:-1], st.z, p))
+    if not rings:
+        return None
+    corners = np.array([c for pts, _, _ in rings for c in pts])
+    edges = {}  # (rounded a, rounded b) -> height on its left (inside) side
+    levels: dict = {}  # corner -> every step height there: upright faces are split at them, so they meet edge to edge
+    split_rings = []
+    for pts, z, p in rings:
+        out = []
+        for i in range(len(pts)):
+            a, b = np.array(pts[i]), np.array(pts[(i + 1) % len(pts)])
+            d = b - a
+            L2 = float(d @ d)
+            if L2 < 1e-6:
+                continue
+            t = ((corners - a) @ d) / L2
+            off = np.abs((corners[:, 0] - a[0]) * d[1] - (corners[:, 1] - a[1]) * d[0]) / math.sqrt(L2)
+            ts = sorted({0.0, *[float(v) for v in t[(off < 0.05) & (t > 1e-6) & (t < 1 - 1e-6)]]})
+            for k in range(len(ts)):
+                q = a + d * ts[k]
+                out.append((round(float(q[0]), 2), round(float(q[1]), 2)))
+        out = [q for k, q in enumerate(out) if q != out[k - 1]]  # rounding can make neighbours one point
+        split_rings.append((out, z))
+        for i in range(len(out)):
+            edges[(out[i], out[(i + 1) % len(out)])] = z
+            levels.setdefault(out[i], {0.0}).add(z)
+    tris: list = []
+    for out, z in split_rings:
+        poly = Polygon(out)
+        if not poly.is_valid or poly.area < 1:
+            continue
+        verts, faces = trimesh.creation.triangulate_polygon(poly)
+        top = [(x, y, z0 + z) for x, y in verts]
+        bot = [(x, y, z0) for x, y in verts]
+        for f in faces:
+            tri = [top[f[0]], top[f[1]], top[f[2]]]
+            tris.append(tri if _up(tri) else tri[::-1])
+            tri = [bot[f[0]], bot[f[1]], bot[f[2]]]
+            tris.append(tri[::-1] if _up(tri) else tri)
+        for i in range(len(out)):
+            a, b = out[i], out[(i + 1) % len(out)]
+            other = edges.get((b, a), 0.0)  # the step on the far side of this edge, or the floor
+            if other >= z - 0.5:
+                continue
+            # the inside is on the left of a -> b (counter-clockwise), so this face looks to the right: outward. Each
+            # upright edge is split at the heights of the other steps at that corner, then the face is laddered up.
+            A = [h for h in sorted(levels[a]) if other - 0.5 <= h <= z + 0.5]
+            B = [h for h in sorted(levels[b]) if other - 0.5 <= h <= z + 0.5]
+            i_, j_ = 0, 0
+            while i_ < len(A) - 1 or j_ < len(B) - 1:
+                pa, pb = (a[0], a[1], z0 + A[i_]), (b[0], b[1], z0 + B[j_])
+                if j_ < len(B) - 1 and (i_ == len(A) - 1 or B[j_ + 1] <= A[i_ + 1]):
+                    j_ += 1
+                    tris.append([pa, pb, (b[0], b[1], z0 + B[j_])])
+                else:
+                    i_ += 1
+                    tris.append([pa, pb, (a[0], a[1], z0 + A[i_])])
+    tri = np.array(tris, dtype=float)
+    return trimesh.Trimesh(tri.reshape(-1, 3), np.arange(len(tri) * 3).reshape(-1, 3), process=True)
+
+
+def _up(tri) -> bool:
+    (ax, ay, _), (bx, by, _), (cx, cy, _) = tri
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > 0
+
+
+def spiral_mesh(g, E: float) -> trimesh.Trimesh:
+    """A spiral stair: its column, floor to the top tread, and each tread a plate on it."""
+    from .stairs import TREAD_MM
+
+    parts = [prism(g.column, E, E + g.floor_to_floor)]
+    parts += [prism(st.poly, E + st.z - TREAD_MM, E + st.z) for st in g.steps]
+    return trimesh.util.concatenate([p for p in parts if p is not None])
 
 
 def heightfield_mesh(xs: list[float], ys: list[float], h: np.ndarray, z0: float) -> trimesh.Trimesh | None:
@@ -321,6 +407,11 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
                     caps.append(mesh.submesh([np.where(up)[0]], append=True))
                     mesh = mesh.submesh([np.where(~up)[0]], append=True)
                 meshes.append(mesh)
+            for m in g.meshes:  # a ramp's sloping solid
+                if E + float(m.bounds[0][2]) < cut:
+                    mm = m.copy()
+                    mm.apply_translation((0, 0, E))
+                    meshes.append(mm)
             if meshes:
                 add(name, kind, trimesh.util.concatenate(meshes), color, slot=info["slot"])
             if caps:
@@ -345,7 +436,9 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         # They are never cut: a dollhouse view of this floor shows its whole stair, as plans do.
         for g in stair_geoms(plan, rules):
             if g.storey == s:
-                add(f"stair {g.stair.id}", "stair", heightfield_mesh(*g.height_grid(), E), col.get("stair", [214, 208, 196]))
+                body = (heightfield_mesh(*g.height_grid(), E) if g.solid == "grid" else
+                        stepped_mesh(g.steps, E) if g.solid == "steps" else spiral_mesh(g, E))
+                add(f"stair {g.stair.id}", "stair", body, col.get("stair", [214, 208, 196]))
                 add(f"handrail {g.stair.id}", "rail", balustrade(g.rails, g.balusters(), g.newels(), E, math.inf), col.get("rail", [70, 70, 70]))
             elif g.storey == s - 1:  # guard rail round the stairwell coming up into this floor
                 gz = rules["stairs"].get("guard_mm", 1000)

@@ -52,6 +52,15 @@ def element_issues(plan: Plan, rules: dict) -> list[tuple[str, str, str, str]]:
         for g in all_gs:
             if g.problem:
                 err("element-host", where(g.el.id), f"this {g.info['label'].lower()} can't be placed: {g.problem}")
+            elif g.slope is not None:  # a ramp: no steeper than the rules allow, and wide enough
+                rc = rules.get("ramps") or {}
+                one_in = float(rc.get("slope_1_in", 12))
+                if 1 / g.slope < one_in - 0.01:
+                    err("element-ramp-slope", where(g.el.id), f"it climbs 1 in {1 / g.slope:.1f}, steeper than 1 in {one_in:g}; make it longer")
+                x1, y1, x2, y2 = g.poly.bounds
+                wide = min(x2 - x1, y2 - y1)
+                if wide < float(rc.get("min_width_mm", 1200)) - 0.5:
+                    err("element-ramp-width", where(g.el.id), f"it is {wide:.0f} mm wide, under the {rc.get('min_width_mm', 1200)} mm minimum")
         gs = placed(all_gs)
         building = buildings[s]
         geo = wall_geometry(sub, rules)

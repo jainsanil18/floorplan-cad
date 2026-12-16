@@ -173,6 +173,8 @@ def _draw_stairs(lay, whole: Plan, storey: int, L: dict, rules: dict) -> None:
                         lay.add_line((ax, ay + off), (bx, by + off), dxfattribs={"layer": L["stairs"]})
             for ring in [g.footprint.exterior] if g.footprint.geom_type == "Polygon" else [p.exterior for p in g.footprint.geoms]:
                 lay.add_lwpolyline(list(ring.coords)[:-1], close=True, dxfattribs={"layer": L["stairs"]})
+        if g.column is not None and up:  # a spiral's central column
+            lay.add_circle(g.centre, g.column.length / (2 * math.pi), dxfattribs={"layer": L["stairs"]})
         walk = g.walk if up else g.walk[::-1]
         lay.add_lwpolyline(walk, dxfattribs={"layer": L["stairs"]})
         _arrow(lay, walk[-2], walk[-1], L["stairs"], th * 0.8)
@@ -189,6 +191,8 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
     holes = openings_above(whole, rules, storey)
     void = unary_union(holes) if holes else None
     gs = placed(geoms(whole, rules, storey))  # columns, chajjas, shafts, beams, symbols ... of this storey
+    gs += [g for s2 in range(storey) for g in placed(geoms(whole, rules, s2))  # lifts coming up from below
+           if g.info.get("mode") == "lift" and g.void_to >= storey]
     cols = joined(gs)  # the columns that join the walls: one outline with them
     grid = grid_lines(whole, rules) if rules["drawing"].get("grid", True) else None
     chains = outside_chains(plan, rules, grid)  # the dimension strings round the building

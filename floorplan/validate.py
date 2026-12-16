@@ -333,7 +333,9 @@ def _building_issues(plan: Plan, rules: dict) -> list[Issue]:
             err("stair-comfort", st.id, f"2 x riser + tread = {g.comfort:.0f} mm, outside the comfortable {cfg['comfort_min_mm']}-{cfg['comfort_max_mm']} mm range")
         if g.width < cfg["min_width_mm"] - EPS:
             err("stair-width", st.id, f"width {g.width:.0f} mm is under the {cfg['min_width_mm']} mm minimum")
-        if max(g.flights) > cfg["max_risers_per_flight"]:
+        if g.headroom is not None and g.headroom < cfg.get("min_headroom_mm", 2000):
+            err("stair-headroom", st.id, f"a full turn of the spiral leaves {g.headroom:.0f} mm headroom, under the {cfg.get('min_headroom_mm', 2000)} mm minimum; use a longer tread or a wider stair")
+        if g.solid != "treads" and max(g.flights) > cfg["max_risers_per_flight"]:
             err("stair-flight", st.id, f"a flight of {max(g.flights)} risers is over the {cfg['max_risers_per_flight']} maximum; use an 'L' or 'U' stair to add a landing")
         if not g.fits:
             err("stair-fit", st.id, f"a {g.stair.shape} stair of {g.risers} risers needs {g.need[0]:.0f} x {g.need[1]:.0f} mm clear (length x width) and {room.name} has {g.have[0]:.0f} x {g.have[1]:.0f}; enlarge the room or change shape, direction or width")

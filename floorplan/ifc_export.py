@@ -35,7 +35,7 @@ from .model import (
 from .elements.geom import element_voids, geoms, placed
 from .elements.point import grid_lines, grid_ref
 from .furniture import all_kinds, plan_solids
-from .stairs import stair_geoms
+from .stairs import TREAD_MM, stair_geoms
 
 M = 0.001  # the IFC file works in metres
 
@@ -207,7 +207,15 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
                 for j, piece in enumerate(g.pieces):
                     x1, y1, x2, y2 = piece.bounds
                     hole = api.root.create_entity(f, ifc_class="IfcOpeningElement", name=f"Stairwell {g.stair.id}.{j + 1}")
-                    boxed(hole, x2 - x1, m3["slab_mm"] + 20, y2 - y1, 0, _placement("H", x1, y1, E - m3["slab_mm"] - 10), None)
+                    if abs(piece.area - (x2 - x1) * (y2 - y1)) < 1:
+                        boxed(hole, x2 - x1, m3["slab_mm"] + 20, y2 - y1, 0, _placement("H", x1, y1, E - m3["slab_mm"] - 10), None)
+                    else:  # a round stairwell (a spiral): its own outline
+                        for pc in polys(piece):
+                            pts = [(x * M, y * M) for x, y in list(pc.exterior.coords)[:-1]]
+                            solid = builder.extrude(builder.profile(builder.polyline(pts, closed=True)), (m3["slab_mm"] + 20) * M,
+                                                    position=(0.0, 0.0, (E - m3["slab_mm"] - 10) * M))
+                            api.geometry.assign_representation(f, product=hole, representation=builder.get_representation(body, [solid]))
+                            api.geometry.edit_object_placement(f, product=hole, matrix=np.eye(4), is_si=True)
                     api.feature.add_feature(f, feature=hole, element=slab)
                 gz = (E + rules["stairs"].get("guard_mm", 1000)) * M
                 items = []
@@ -260,9 +268,12 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
         for g in placed(geoms(plan, rules, st)):
             info, el = g.info, g.el
             cls = info["ifc"]
-            if cls == "none" or not g.solids:
+            if cls == "none" or not (g.solids or g.meshes):
                 continue
             items = []
+            for m in g.meshes:  # a ramp: its sloping solid as a face set
+                items.append(builder.mesh([(float(x) * M, float(y) * M, float(E + z) * M) for x, y, z in m.vertices],
+                                          [[int(i) for i in fc] for fc in m.faces]))
             for poly, z0, z1 in g.solids:
                 for pc in polys(poly):
                     pts = [(x * M, y * M) for x, y in list(pc.exterior.coords)[:-1]]
@@ -274,7 +285,7 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             elem = api.root.create_entity(f, ifc_class=cls, name=f"{prefix}{info['label']} {el.id}" + (f" ({ref})" if ref else ""))
             ptype = {"IfcColumn": "COLUMN", "IfcBeam": "BEAM", "IfcRailing": "GUARDRAIL", "IfcShadingDevice": "AWNING",
                      "IfcSlab": "ROOF" if info.get("z_ref") == "top" else "FLOOR", "IfcWall": "PARAPET" if info.get("z_ref") == "top" else "STANDARD",
-                     "IfcMember": "POST"}.get(cls)
+                     "IfcMember": "POST", "IfcRamp": "STRAIGHT_RUN_RAMP", "IfcTransportElement": "ELEVATOR"}.get(cls)
             if ptype:
                 try:
                     elem.PredefinedType = ptype
@@ -293,8 +304,9 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             if g.storey != st:
                 continue
             stair = api.root.create_entity(f, ifc_class="IfcStair", name=f"Stair {g.stair.id} ({g.stair.room})",
-                                           predefined_type={"straight": "STRAIGHT_RUN_STAIR", "L": "QUARTER_TURN_STAIR",
-                                                            "U": "HALF_TURN_STAIR"}[g.stair.shape])
+                                           predefined_type="SPIRAL_STAIR" if g.solid == "treads" else
+                                           {"straight": "STRAIGHT_RUN_STAIR", "L": "QUARTER_WINDING_STAIR" if g.solid == "steps" else "QUARTER_TURN_STAIR",
+                                            "U": "HALF_WINDING_STAIR" if g.solid == "steps" else "HALF_TURN_STAIR"}[g.stair.shape])
             api.geometry.edit_object_placement(f, product=stair, matrix=_placement("H", 0, 0, E), is_si=True)
             api.spatial.assign_container(f, products=[stair], relating_structure=storey)
             pset = api.pset.add_pset(f, product=stair, name="Pset_StairCommon")
@@ -315,7 +327,11 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
                 items = []
                 for step in steps:
                     pts = [(x * M, y * M) for x, y in list(step.poly.exterior.coords)[:-1]]
-                    items.append(builder.extrude(builder.profile(builder.polyline(pts, closed=True)), step.z * M, position=(0.0, 0.0, E * M)))
+                    if g.solid == "treads":  # a spiral's treads are plates on its column
+                        items.append(builder.extrude(builder.profile(builder.polyline(pts, closed=True)), TREAD_MM * M,
+                                                     position=(0.0, 0.0, (E + step.z - TREAD_MM) * M)))
+                    else:
+                        items.append(builder.extrude(builder.profile(builder.polyline(pts, closed=True)), step.z * M, position=(0.0, 0.0, E * M)))
                 if kind == "flight":
                     el = api.root.create_entity(f, ifc_class="IfcStairFlight", name=f"Flight {len([p for p in parts if p.is_a('IfcStairFlight')]) + 1}",
                                                 predefined_type="STRAIGHT")

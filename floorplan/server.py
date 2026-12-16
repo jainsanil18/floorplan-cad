@@ -517,18 +517,19 @@ def add_room(name: Annotated[str, P("A name not used by another room, e.g. 'Bedr
 @tool("Add a staircase")
 def add_stair(room: Annotated[str, P("A room of type 'staircase' on the lower floor.")],
               direction: Annotated[Literal["N", "S", "E", "W"], P("The way you walk up the first flight, starting from the room's opposite edge, where a landing is left to step on.")],
-              shape: Annotated[Literal["U", "L", "straight"], P("U: two flights and a half landing; L: two flights and a quarter landing; straight: one flight.")] = "U",
-              side: Annotated[Literal["left", "right"], P("U and L: which way the stair turns. straight: which wall it runs along.")] = "left",
+              shape: Annotated[Literal["U", "L", "straight", "spiral"], P("U: two flights and a half landing; L: two flights and a quarter landing; straight: one flight; spiral: wedge treads round a central column, filling the room's clear square (direction: the way you step onto the first tread).")] = "U",
+              side: Annotated[Literal["left", "right"], P("U, L and spiral: which way the stair turns. straight: which wall it runs along.")] = "left",
               width: Annotated[float | None, P("Flight width, mm. Omit for the rules' default.")] = None,
               tread: Annotated[float | None, P("Going of each step, mm. Omit for the rules' default.")] = None,
               start: Annotated[float | None, P("Distance from the room's starting edge to the first step, mm. Omit for a full landing.")] = None,
-              first_flight: Annotated[int | None, P("U and L: how many risers the first flight has. Omit for half of them.")] = None) -> str:
+              first_flight: Annotated[int | None, P("U and L: how many risers the first flight has. Omit for half of them.")] = None,
+              winders: Annotated[bool, P("U and L: turn on winders (tapered steps fanning from the inside corner: 3 for L, 6 for U) instead of a landing. Each winder is a riser, so the stair needs less room.")] = False) -> str:
     """Put a staircase in a staircase room; it climbs to the storey above. The number and height of the risers
     are worked out from the floor-to-floor height and the rules. Put a room on the storey above over the whole
     staircase room so the stair has somewhere to arrive; the floor above gets a hole over the flights. Change it
     with update_item, delete it with remove_item. Returns its id (ST1 ...), risers, riser height, the clear size it
     needs and the rule check; the plan is saved."""
-    return _j(S.add_stair(room, direction, shape, side, width, tread, start, first_flight))
+    return _j(S.add_stair(room, direction, shape, side, width, tread, start, first_flight, winders))
 
 
 @tool("Extend a room (L, T or U shape)")
@@ -616,7 +617,8 @@ def update_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W.
                 sill: Annotated[float | None, P("Windows: sill height, mm; -1 goes back to the usual.")] = None,
                 part: Annotated[int | None, P("Windows and outside doors: " + PART)] = None,
                 direction: Annotated[str | None, P("Stairs: the way the first flight climbs, N, S, E or W.")] = None,
-                shape: Annotated[str | None, P("Stairs: U, L or straight.")] = None,
+                shape: Annotated[str | None, P("Stairs: U, L, straight or spiral.")] = None,
+                winders: Annotated[bool | None, P("Stairs (U and L): true to turn on winders, false for a landing.")] = None,
                 tread: Annotated[float | None, P("Stairs: going of each step, mm.")] = None,
                 start: Annotated[float | None, P("Stairs: distance from the room's edge to the first step, mm.")] = None,
                 first_flight: Annotated[int | None, P("Stairs: risers in the first flight.")] = None,
@@ -646,7 +648,7 @@ def update_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W.
                          "to_storey, path and ends are for elements")
     return _j(S.update_item(item_id, width=width, position=position, side=side, kind=kind, swing_into=swing_into,
                             hinge=hinge, style=style, height=height, sill=sill, part=part, direction=direction, shape=shape,
-                            tread=tread, start=start, first_flight=first_flight))
+                            tread=tread, start=start, first_flight=first_flight, winders=winders))
 
 
 @tool("Delete a door, window, stair, piece or element", destructive=True)
