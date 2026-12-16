@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from shapely.ops import unary_union
 
 from .lines import along, band, same_line
+from .roof import check_roof
 from .model import (
     EPS,
     OUTSIDE,
@@ -70,6 +71,7 @@ def validate(plan: Plan, rules: dict) -> list[Issue]:
     issues += _building_issues(plan, rules)
     issues += [Issue(*i) for i in element_issues(plan, rules)]
     issues += [Issue(*i) for i in site_issues(plan, rules)]
+    issues += [Issue(sev, rule, "roof", msg) for sev, rule, msg in check_roof(plan, rules)]
     if plan.dimensions:
         from .dims import own_ends
 

@@ -330,6 +330,7 @@ class Plan:
     elements: list[Element] = field(default_factory=list)
     sections: list[Section] = field(default_factory=list)
     dimensions: list[Dimension] = field(default_factory=list)
+    roof: dict | None = None  # a pitched roof over the top storey (roof.py): kind, pitch_deg, overhang_mm, ridge, falls
     notes: str = ""
 
     # ---- lookup -------------------------------------------------------------
@@ -368,6 +369,7 @@ class Plan:
             elements=[Element(**x) for x in d.get("elements", [])],
             sections=[Section(**x) for x in d.get("sections", [])],
             dimensions=[Dimension(**x) for x in d.get("dimensions", [])],
+            roof=d.get("roof"),
             notes=d.get("notes", ""),
         )
 
@@ -438,6 +440,7 @@ def storey_plan(plan: Plan, s: int) -> Plan:
         elements=[e for e in plan.elements if e.storey == s],
         sections=plan.sections,
         dimensions=plan.dimensions,
+        roof=plan.roof,
         notes=plan.notes,
     )
 

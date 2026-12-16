@@ -29,6 +29,7 @@ from shapely.ops import unary_union
 
 from .geometry2d import polys, seg_at, wall_geometry
 from .lines import frame
+from .roof import roof_geom, roof_meshes
 from .model import (
     Door, Plan, Window, clear_area_m2, clear_poly, clear_rect, door_height, elevation, room_type_rules, storey_count, storey_name,
     storey_plan, wall_height, wall_thickness, window_span,
@@ -368,6 +369,33 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
                 api.style.assign_representation_styles(f, shape_representation=rep, styles=[style_for("Rail", col.get("rail", [70, 70, 70]))])
                 parts.append(rail)
             api.aggregate.assign_object(f, products=parts, relating_object=stair)
+
+    # --- the pitched roof: an IfcRoof made of one IfcSlab (ROOF) per sloping face, and the gable walls under it
+    rg = roof_geom(plan, rules)
+    if rg is not None and plan.rooms:
+        rm = roof_meshes(rg)
+        roof = api.root.create_entity(f, ifc_class="IfcRoof", name=f"{rg.kind.title()} roof, {rg.pitch:g}°",
+                                      predefined_type={"gable": "GABLE_ROOF", "hip": "HIP_ROOF", "shed": "SHED_ROOF"}.get(rg.kind, "NOTDEFINED"))
+        api.spatial.assign_container(f, products=[roof], relating_structure=storey)
+        slabs = []
+        for k, m in enumerate(rm["roof"]):
+            item = builder.mesh([(float(x) * M, float(y) * M, float(z) * M) for x, y, z in m.vertices], [[int(i) for i in fc] for fc in m.faces])
+            sl = api.root.create_entity(f, ifc_class="IfcSlab", name=f"Roof face {k + 1}", predefined_type="ROOF")
+            rep = builder.get_representation(body, [item])
+            api.geometry.assign_representation(f, product=sl, representation=rep)
+            api.geometry.edit_object_placement(f, product=sl, matrix=np.eye(4), is_si=True)
+            api.style.assign_representation_styles(f, shape_representation=rep, styles=[style_for("Roof", col.get("roof", [158, 82, 62]))])
+            slabs.append(sl)
+        if slabs:
+            api.aggregate.assign_object(f, products=slabs, relating_object=roof)
+        for k, m in enumerate(rm["gable"]):
+            item = builder.mesh([(float(x) * M, float(y) * M, float(z) * M) for x, y, z in m.vertices], [[int(i) for i in fc] for fc in m.faces])
+            w = api.root.create_entity(f, ifc_class="IfcWall", name=f"Gable wall {k + 1}", predefined_type="SOLIDWALL")
+            rep = builder.get_representation(body, [item])
+            api.geometry.assign_representation(f, product=w, representation=rep)
+            api.geometry.edit_object_placement(f, product=w, matrix=np.eye(4), is_si=True)
+            api.style.assign_representation_styles(f, shape_representation=rep, styles=[wall_style] if wall_style else [])
+            api.spatial.assign_container(f, products=[w], relating_structure=storey)
 
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -13,6 +13,7 @@ from shapely.ops import unary_union
 from .geometry2d import _into as door_into
 from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
 from .lines import at as line_at
+from .roof import roof_geom
 from .model import (
     Plan, Window, elevation, level_text, clear_area_m2, clear_rect, clear_size, footprint, label_point, room_type_rules, storey_count, storey_name, storey_plan,
     window_span,
@@ -271,6 +272,9 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
             msp.add_arc(P, leaf, start, end, dxfattribs={"layer": L["doors"]})
 
     _draw_stairs(msp, whole, storey, L, rules)
+    rg = roof_geom(whole, rules)
+    if rg is not None and storey == rg.storey and L.get("roof"):  # the eaves overhead, dashed
+        msp.add_lwpolyline(list(rg.eaves.exterior.coords), close=True, dxfattribs={"layer": L["roof"]})
     if rules["drawing"].get("opening_tags", True):
         _draw_opening_tags(msp, plan, geo, L, rules)
     if whole.sections:

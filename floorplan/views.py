@@ -22,6 +22,7 @@ from shapely.geometry import LineString, Polygon, box
 from shapely.ops import polygonize, unary_union
 
 from .geometry2d import polys
+from .roof import draw_roof_plan, roof_geom
 from .model import Plan, Section, elevation, footprint, level_text, plinth, storey_count, storey_name, wall_height
 from .model3d import build_model3d
 
@@ -31,11 +32,12 @@ log = logging.getLogger(__name__)
 LOOK = {"N": ((0, 1), (1, 0)), "S": ((0, -1), (-1, 0)), "E": ((1, 0), (0, -1)), "W": ((-1, 0), (0, 1))}
 ELEVATIONS = {"south": "N", "north": "S", "west": "E", "east": "W"}  # a side's elevation looks at it from outside
 LEAVE_OUT = {"furniture", "upholstery", "fixture", "plant"}
-CUT_FILLED = {"wall", "plinth", "wall_cut", "slab", "column", "element", "stair", "floor"}
+CUT_FILLED = {"wall", "plinth", "wall_cut", "slab", "column", "element", "stair", "floor", "roof"}
 MIN_AREA = 50.0  # mm²: slivers left over by the hidden-face pass are dropped
 SITE_MM = 1500.0  # elements further than this outside the building's footprint are site works, not in elevations
 
 SMOOTH_DEG = 15.0  # facets meeting at less than this read as one curved surface in elevations and sections
+
 
 @dataclass
 class View:
@@ -177,6 +179,11 @@ def _levels(plan: Plan, rules: dict) -> list[tuple[float, str]]:
         E = elevation(plan, rules, s)
         out.append((E, f"{storey_name(plan, s).upper()}  FFL {level_text(E)}"))
     top = storey_count(plan) - 1
+    rg = roof_geom(plan, rules)
+    if rg is not None:  # a pitched roof: its eaves and ridge instead of the top of the walls
+        out.append((rg.eave_z, f"EAVES  {level_text(rg.eave_z)}"))
+        out.append((rg.top_z, f"RIDGE  {level_text(rg.top_z)}"))
+        return out
     out.append((elevation(plan, rules, top) + wall_height(plan, rules, top), f"TOP OF WALLS  {level_text(elevation(plan, rules, top) + wall_height(plan, rules, top))}"))
     return out
 
@@ -237,12 +244,19 @@ def views(plan: Plan, rules: dict, which: list[str]) -> list[View]:
     out = []
     for w in which:
         key = w.lower()
+        if key == "roof":
+            rg = roof_geom(plan, rules)
+            if rg is None:
+                raise ValueError("the roof is flat: set_roof first for a roof plan")
+            x0, _, x1, _ = rg.eaves.bounds
+            out.append(View("ROOF PLAN", look="roof", u0=x0, u1=x1))
+            continue
         if key in ELEVATIONS:
             out.append(_view(model, plan, rules, ELEVATIONS[key], f"{key.upper()} ELEVATION"))
             continue
         sec = next((s for s in plan.sections if s.id.lower() == key or s.label.lower() == key), None)
         if sec is None:
-            raise ValueError(f"no view {w!r}: give north, south, east, west or a section ({', '.join(s.label for s in plan.sections) or 'none yet: add_section'})")
+            raise ValueError(f"no view {w!r}: give north, south, east, west, roof or a section ({', '.join(s.label for s in plan.sections) or 'none yet: add_section'})")
         look, at = section_line(plan, sec)
         out.append(_view(model, plan, rules, look, f"SECTION {sec.label}-{sec.label}", cut_at=at))
     return out
@@ -268,6 +282,9 @@ def height_chains(plan: Plan, rules: dict, v: View, x: float):
         for g in placed(geoms(plan, rules, s)):
             if g.info["bucket"] in ("line", "area") and g.info.get("z_ref") == "top":
                 high = max(high, elevation(plan, rules, s) + max(z1 for _, _, z1 in g.solids) if g.solids else high)
+    rg = roof_geom(plan, rules)
+    if rg is not None:
+        high = max(high, rg.top_z)
     levels = _uniq([gl] + [elevation(plan, rules, s) for s in range(n)] + [top, high])
     rows = []
     if not v.section:
@@ -318,6 +335,11 @@ def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
     for v in views(plan, rules, which):
         dx = x - v.u0
         width = v.u1 - v.u0
+        if v.look == "roof":
+            draw_roof_plan(msp, plan, rules, roof_geom(plan, rules), dx, L, lay)
+            pad = 1500
+            x += width + pad * 2 + small * 40 + DIMS_ROOM * scale
+            continue
         for poly, kind in v.faces:
             layer = lay["glass"][0] if kind == "glass" else lay["line"][0]
             for ring in [poly.exterior, *poly.interiors]:

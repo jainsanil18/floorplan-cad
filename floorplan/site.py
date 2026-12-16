@@ -47,6 +47,11 @@ def height(plan: Plan, rules: dict) -> float:
         for g in placed(geoms(plan, rules, s)):
             for _, _, z1 in g.solids:
                 top = max(top, E + z1)
+    from .roof import roof_geom
+
+    rg = roof_geom(plan, rules)
+    if rg is not None:
+        top = max(top, rg.top_z)
     return top + plinth(rules)
 
 

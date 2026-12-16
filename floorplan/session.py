@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import os
 import re
 import webbrowser
@@ -788,6 +790,36 @@ class PlanSession:
         out: dict = {"tables": tables}
         if csv:
             out["csv_files"] = write_csv(tables, self.workdir, _slug(self.plan.name))
+        return out
+
+    def set_roof(self, kind: str = "gable", pitch_deg: float | None = None, overhang_mm: float | None = None,
+                 ridge: str | None = None, falls: str | None = None) -> dict:
+        """A pitched roof over the top storey, or kind='flat' for none."""
+        from .roof import KINDS, roof_geom
+
+        kind = (kind or "gable").lower()
+        if kind not in KINDS:
+            raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+        if kind == "flat":
+            self.plan.roof = None
+            return self._after_edit("the roof is flat (no pitched roof)")
+        if ridge and ridge.upper() not in ("EW", "NS", "AUTO"):
+            raise ValueError("ridge is EW (running east-west), NS, or auto (the building's long way)")
+        if falls and falls.upper() not in ("N", "S", "E", "W"):
+            raise ValueError("falls is N, S, E or W: the side a shed roof slopes down to")
+        if pitch_deg is not None and not 0 < float(pitch_deg) < 90:
+            raise ValueError("pitch_deg is the roof's angle from level, between 0 and 90")
+        if overhang_mm is not None and not 0 <= float(overhang_mm) <= 2000:
+            raise ValueError("overhang_mm is 0 to 2000")
+        self.plan.roof = {"kind": kind, **({"pitch_deg": float(pitch_deg)} if pitch_deg is not None else {}),
+                          **({"overhang_mm": float(overhang_mm)} if overhang_mm is not None else {}),
+                          **({"ridge": ridge.upper()} if ridge else {}), **({"falls": falls.upper()} if falls else {})}
+        g = roof_geom(self.plan, self.rules)
+        out = self._after_edit(f"set a {kind} roof" + (f" at {g.pitch:g}°, {g.overhang:.0f} mm overhang" if g else ""))
+        if g:
+            out["roof"] = {"kind": kind, "pitch_deg": g.pitch, "overhang_mm": g.overhang, "eaves_level_mm": round(g.eave_z),
+                           "ridge_level_mm": round(g.ridge_z), "faces": len(g.faces), "gables": len(g.gables),
+                           "area_m2": round(sum(f.poly.area for f in g.faces) / 1e6 / math.cos(math.radians(g.pitch)), 1)}
         return out
 
     def add_section(self, x: float | None = None, y: float | None = None, look: str | None = None,

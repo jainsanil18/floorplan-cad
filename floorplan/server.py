@@ -948,6 +948,20 @@ def add_dimension(a: Annotated[list | str, P(END)],
     return _j(S.add_dimension(a, b, along, offset, storey))
 
 
+@tool("Set the roof", idempotent=True)
+def set_roof(kind: Annotated[Literal["gable", "hip", "shed", "flat"], P("gable: two slopes meeting at a ridge, upright gable walls at the ends. hip: slopes on every side. shed: one slope. flat: no pitched roof (the top floor's slab is the roof).")] = "gable",
+             pitch_deg: Annotated[float | None, P("Slope, degrees from level (e.g. 22.5, 30, 45). Omit for the rules' default (30).")] = None,
+             overhang_mm: Annotated[float | None, P("How far the eaves reach past the outside face of the walls, mm, measured level. Omit for the rules' default (450).")] = None,
+             ridge: Annotated[Literal["EW", "NS", "auto"] | None, P("Gable roofs: which way the ridge runs. auto: along the building's long way.")] = None,
+             falls: Annotated[Literal["N", "S", "E", "W"] | None, P("Shed roofs: the side it slopes down to (default S).")] = None) -> str:
+    """Put a pitched roof over the top storey, or take it off (flat). It follows the building's outline: an L- or
+    T-shaped house gets wings meeting in valleys, a slanting or curved one a roof to match. It shows in 3D, in
+    the elevations and sections (with its ridge level), in the IFC (IfcRoof) and as the roof plan
+    (preview(view='roof'), export(view='roof')). Returns its eaves and ridge levels, faces and sloping area; the
+    plan is saved and re-checked."""
+    return _j(S.set_roof(kind, pitch_deg, overhang_mm, ridge, falls))
+
+
 @tool("Add a section line")
 def add_section(x: Annotated[float | None, P("Cut along this x (mm): a north-south cut, looking E or W.")] = None,
                 y: Annotated[float | None, P("Cut along this y (mm): an east-west cut, looking N or S.")] = None,

@@ -42,6 +42,7 @@ layers:
   furniture: { name: A-FURN,      color: 8, lineweight: 0.13 }
   grid:     { name: S-GRID,       color: 8, lineweight: 0.18, linetype: CENTER }
   section:  { name: A-ANNO-SECT,  color: 1, lineweight: 0.35, linetype: DASHDOT }
+  roof:     { name: A-ROOF-OTLN,  color: 8, lineweight: 0.18, linetype: DASHED2 }   # the eaves overhead, on the top floor's plan
   fill_prefix: A-AREA-          # room fills go on A-AREA-BEDROOM, A-AREA-KITCHEN ...
 
 wall_fill: { color: [60, 60, 60] }   # solid hatch inside walls; set to null for outlines only
@@ -170,6 +171,15 @@ model3d:
     upholstery: [214, 199, 173]
     plant: [92, 140, 80]
     column: [225, 222, 214]
+    roof: [158, 82, 62]      # clay tiles
+
+# A pitched roof over the top storey (set_roof): the usual pitch and overhang, and the limits the check allows.
+roof:
+  pitch_deg: 30
+  overhang_mm: 450          # past the outside face of the walls, measured level
+  thickness_mm: 150         # rafters, boarding and tiles, square to the slope
+  min_pitch_deg: 5
+  max_pitch_deg: 60
 
 # Materials for the 3D model. Each one is drawn by code from a pattern and colours, or is an image file
 # (put it in Floorplans/Studio/textures, or upload it in the Studio). size_mm: how wide one repeat of the

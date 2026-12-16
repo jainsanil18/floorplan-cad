@@ -19,6 +19,7 @@ from . import materials as MAT
 from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
 from .lines import at as line_at
 from .lines import band
+from .roof import roof_geom, roof_meshes
 from .model import (
     Door, Plan, Window, clear_area_m2, door_height, label_point, elevation, plinth, room_type_rules, storey_count, storey_name,
     storey_plan, wall_height, window_span,
@@ -445,6 +446,17 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
                     n = max(1, round(math.hypot(bx - ax, by - ay) / 120))
                     bars += [(ax + (bx - ax) * k / n, ay + (by - ay) * k / n, FLOOR_MM, gz) for k in range(n + 1)]
                 add(f"guard rail {g.stair.id}", "guard", balustrade(rails, bars, [], E, cut), col.get("rail", [70, 70, 70]))
+
+    # --- a pitched roof over the top storey (not in a cut-away view: it would hide the floor being looked at)
+    rg = roof_geom(plan, rules) if cut == math.inf else None
+    if rg is not None:
+        rm = roof_meshes(rg)
+        if rm["roof"]:
+            parts.append(Part("roof", "roof", trimesh.util.concatenate(rm["roof"]), rgba(col.get("roof", [158, 82, 62])), None, rg.storey, None))
+        if rm["gable"]:
+            mid = MAT.finish(rules, "walls", None)
+            parts.append(Part("gable walls", "wall", trimesh.util.concatenate(rm["gable"]),
+                              MAT.rgba(rules, mid) if mid else rgba(col["wall"]), None, rg.storey, mid))
 
     model = Model3D(parts, rooms, 0.0, storeys, cut_height)
     model.top = float(model.bounds[1][2]) if parts else 0.0
