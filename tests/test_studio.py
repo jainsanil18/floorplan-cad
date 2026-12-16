@@ -402,3 +402,15 @@ def test_a_failing_page_answers_500_not_a_dropped_connection(studio, monkeypatch
         (h := _running.pop("httpd")).shutdown()
         h.server_close()
         _running.clear()
+
+
+def test_viewer_plays_the_day_and_hides_closed_in_labels():
+    """Play the day once wrote each frame's hour (~0.014 h) into the 5-minute time slider, which rounded it away:
+    the clock never moved. The played hour lives in its own variable. And a floor's room names hide once the cut is
+    above its ceiling under a roof, else they float on the outside walls."""
+    from floorplan import viewer
+
+    src = (Path(viewer.__file__).parent / "viewer.html").read_text(encoding="utf-8")
+    assert 'step="0.0833"' in src  # the slider's step, which a frame's advance is smaller than
+    assert "playH += (now - lastT) / 1200" in src and "h = playH ?? +$('stime').value" in src
+    assert "const roofed = () =>" in src and "|| roofed())" in src

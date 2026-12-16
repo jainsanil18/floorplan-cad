@@ -569,10 +569,10 @@ sizer.observe(stage);
 // the sun panel: only with a site (a sun study sets it); without one the light comes from the south-west at 40°
 const two = n => String(n).padStart(2, '0');
 const hhmm = h => `${two(Math.floor(h + 1e-6))}:${two(Math.round((h - Math.floor(h + 1e-6)) * 60) % 60)}`;
-let playing = false, lastT = 0;
+let playing = false, lastT = 0, playH = null;  // playH: the played hour, finer than the slider's 5-minute step
 function applySun() {
   if (!SITE) return;
-  const [y, mo, d] = ($('sdate').value || '2026-06-21').split('-').map(Number), h = +$('stime').value;
+  const [y, mo, d] = ($('sdate').value || '2026-06-21').split('-').map(Number), h = playH ?? +$('stime').value;
   const off = SITE.utc_offset ?? SITE.longitude / 15;
   const {alt, az} = sunPos(SITE.latitude, SITE.longitude, y, mo, d, h, off);
   const a = alt * Math.PI / 180, b = (az + (SITE.north_deg || 0)) * Math.PI / 180;
@@ -587,8 +587,10 @@ if (SITE) {
   const now = new Date();
   $('sdate').value = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
   $('stime').value = 15.5;
-  for (const id of ['sdate', 'stime']) $(id).addEventListener('input', applySun);
-  $('splay').addEventListener('click', () => { playing = !playing; $('splay').setAttribute('aria-pressed', playing); lastT = 0; });
+  for (const id of ['sdate', 'stime']) $(id).addEventListener('input', () => { playH = null; applySun(); });
+  $('splay').addEventListener('click', () => {
+    playing = !playing; $('splay').setAttribute('aria-pressed', playing); lastT = 0; playH = playing ? +$('stime').value : null;
+  });
   applySun();
 } else {
   const a = 40 * Math.PI / 180, b = 225 * Math.PI / 180;  // from the south-west
@@ -597,11 +599,13 @@ if (SITE) {
 outdoors();
 
 const v = new THREE.Vector3(), walls = kinds.wall || [];
+// cut above the shown floor's ceiling under a roof: its rooms are closed in, and their names would float on the walls
+const roofed = () => { const st = S.find(s => s.index === shown); return M.roof && st && cut - st.elevation >= st.wall_height - 0.001; };
 function labels() {
   const w = stage.clientWidth, h = stage.clientHeight;
   for (const t of tags) {
     v.copy(t.p).project(cam);
-    if (!show.labels || v.z > 1 || t.r.storey !== shown || (M.roof && cut >= H - 0.001)) { t.d.style.display = 'none'; continue; }
+    if (!show.labels || v.z > 1 || t.r.storey !== shown || roofed()) { t.d.style.display = 'none'; continue; }
     t.d.style.display = '';
     t.d.style.transform = `translate(${(v.x + 1) / 2 * w}px,${(1 - v.y) / 2 * h}px) translate(-50%,-50%)`;
     const d = cam.position.distanceTo(t.p);
@@ -614,7 +618,8 @@ function labels() {
 }
 function frame(now) {
   if (playing) {  // an hour every 1.2 s, round from dawn to dusk
-    if (lastT) { let h = +$('stime').value + (now - lastT) / 1200; if (h > 20.5) h = 4.5; $('stime').value = h; applySun(); }
+    // the hour is kept here: written back to the 5-minute slider each frame, a frame's step (~0.014 h) rounded away
+    if (lastT) { playH += (now - lastT) / 1200; if (playH > 20.5) playH = 4.5; $('stime').value = playH; applySun(); }
     lastT = now;
   }
   if (envDue && show.outdoors) bakeEnv();
