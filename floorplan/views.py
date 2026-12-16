@@ -82,7 +82,9 @@ def _faces_toward(mesh: trimesh.Trimesh, d: tuple, u: tuple, kind: str, beyond: 
         if not poly.is_empty:
             planes.append((idx, poly, normals[idx[0]]))
     # a curved wall is many flat facets: planes that meet at a shallow angle along an edge are one smooth surface
-    # (drawn without a line at each facet), while a corner between walls stays a line
+    # (drawn without a line at each facet), while a corner between walls stays a line. They must share the edge in
+    # 3D (two corners), not just touch in the drawing: a wall far behind can line up with one in front.
+    corners = [set(map(tuple, np.round(mesh.vertices[mesh.faces[pl[0]]].reshape(-1, 3), 0))) for pl in planes]
     parent = list(range(len(planes)))
 
     def root(i):
@@ -95,8 +97,7 @@ def _faces_toward(mesh: trimesh.Trimesh, d: tuple, u: tuple, kind: str, beyond: 
     for i in range(len(planes)):
         for j in range(i + 1, len(planes)):
             ni, nj = planes[i][2], planes[j][2]
-            if 0.9999 > float(ni @ nj) > smooth and planes[i][1].distance(planes[j][1]) < 0.5 and \
-                    planes[i][1].intersection(planes[j][1].buffer(0.5)).length > 1.0:
+            if 0.9999 > float(ni @ nj) > smooth and len(corners[i] & corners[j]) >= 2:
                 parent[root(i)] = root(j)
     merged: dict[int, list] = {}
     for k, pl in enumerate(planes):
@@ -106,7 +107,10 @@ def _faces_toward(mesh: trimesh.Trimesh, d: tuple, u: tuple, kind: str, beyond: 
         idx = [i for g in grp for i in g[0]]
         poly = grp[0][1] if len(grp) == 1 else unary_union([g[1].buffer(0.05) for g in grp]).buffer(-0.05)
         nrm = np.mean([g[2] for g in grp], axis=0)
-        out.append((float(np.mean(mesh.triangles_center[idx] @ dv)), poly, kind, tuple(float(c) for c in nrm / (np.linalg.norm(nrm) or 1))))
+        unit = tuple(float(c) for c in nrm / (np.linalg.norm(nrm) or 1))
+        # a smooth surface keeps its facets, so a rendered view can shade it facet by facet (a curve reads as one)
+        facets = [(g[1], tuple(float(c) for c in g[2])) for g in grp] if len(grp) > 1 else None
+        out.append((float(np.mean(mesh.triangles_center[idx] @ dv)), poly, kind, unit, facets))
     return out
 
 
@@ -213,7 +217,7 @@ def _view(model, plan: Plan, rules: dict, look: str, title: str, cut_at: float |
             if lo < cut_at - 0.5:  # walls are cut together with their tops, which are parts of their own
                 key = ("wall", part.storey) if part.kind in ("wall", "wall_cut") else (id(part),)
                 to_cut.setdefault(key, ["wall" if key[0] == "wall" else part.kind, []])[1].append(mesh)
-        faces += [(dep, poly, kind, (part.rgba, nrm)) for dep, poly, kind, nrm in _faces_toward(mesh, d, u, part.kind, cut_at)]
+        faces += [(dep, poly, kind, (part.rgba, nrm, facets)) for dep, poly, kind, nrm, facets in _faces_toward(mesh, d, u, part.kind, cut_at)]
     for kind, meshes in to_cut.values():
         region = _cut_region(trimesh.util.concatenate(meshes) if len(meshes) > 1 else meshes[0], dv, cut_at, d, u)
         if region is not None:
@@ -375,10 +379,13 @@ def cast_shadows(shade: list[tuple], look: str, ratio: float = 1.0) -> list[Poly
     return out
 
 
-def _tone(colour, depth: float, near: float, far: float, look: str) -> tuple[int, int, int]:
+def _tone(colour, depth: float, near: float, far: float, look: str, normal=None) -> tuple[int, int, int]:
     """A face's fill: its material's colour lifted toward white, lit by the 45° light over the viewer's left
-    shoulder by its angle to it (so a hip's two slopes differ), and darker the further back it is."""
-    rgba, n = colour if colour else ((200, 200, 200, 255), (0, 0, 1))
+    shoulder by its angle to it (so a hip's two slopes differ, and a curved wall's facets), and darker the further
+    back it is. normal: one facet's, to shade a smooth surface facet by facet."""
+    rgba, n = (colour[0], colour[1]) if colour else ((200, 200, 200, 255), (0, 0, 1))
+    if normal is not None:
+        n = normal
     r, g, b = rgba[:3]
     d, u = LOOK[look]
     lx, ly, lz = -u[0] - d[0], -u[1] - d[1], 1.0  # toward the light: left, behind the viewer, up
@@ -386,7 +393,7 @@ def _tone(colour, depth: float, near: float, far: float, look: str) -> tuple[int
     facing = -(n[0] * d[0] + n[1] * d[1])  # a wall square to the viewer: 1
     lit = max(0.0, (n[0] * lx + n[1] * ly + n[2] * lz) / ln)
     ref = 1 / math.sqrt(3)  # a face square to the viewer, in this light
-    light = 1.0 if facing > 0.98 else min(1.12, 0.72 + 0.4 * lit / ref)
+    light = 1.0 if facing > 0.995 else min(1.12, 0.72 + 0.28 * lit / ref)
     lift = [c + (255 - c) * TONE_TINT for c in (r, g, b)]
     k = light * (1.0 - TONE_DEPTH * ((depth - near) / (far - near) if far > near else 0.0))
     return tuple(int(max(0, min(255, c * k))) for c in lift)
@@ -437,8 +444,16 @@ def build_views_dxf(plan: Plan, rules: dict, which: list[str], style: str = "lin
             near = min(dep for _, _, dep, _ in v.shade)
             far = max(dep for _, _, dep, _ in v.shade)
             for poly, kind, dep, colour in v.shade:
-                rgb = (150, 178, 200) if kind == "glass" else _tone(colour, dep, near, far, v.look)
-                _fill(msp, poly, lay["tone"][0], rgb, dx)
+                facets = colour[2] if colour and len(colour) > 2 else None
+                if kind == "glass":
+                    _fill(msp, poly, lay["tone"][0], (150, 178, 200), dx)
+                elif facets:  # a curved surface: each facet its own light, under the one outline
+                    for fpoly, fn in facets:
+                        for q in polys(fpoly.intersection(poly)):
+                            if q.area > MIN_AREA:
+                                _fill(msp, q, lay["tone"][0], _tone(colour, dep, near, far, v.look, fn), dx)
+                else:
+                    _fill(msp, poly, lay["tone"][0], _tone(colour, dep, near, far, v.look), dx)
             for poly in cast_shadows(v.shade, v.look):
                 _fill(msp, poly, lay["shadow"][0], SHADOW_RGB, dx, SHADOW_ALPHA)
         for poly, kind in v.faces:

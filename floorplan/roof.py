@@ -300,15 +300,16 @@ def roof_geom(plan: Plan, rules: dict) -> RoofGeom | None:
                 (x0, y0), (x1, y1) = ln.coords[0], ln.coords[-1]
                 za, zb = fa.z(x0, y0), fa.z(x1, y1)
                 mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-                # a ridge is level; otherwise a hip if the faces fall away from it, a valley if they fall toward it
+                # a ridge is level. Otherwise: at a hip the roof is the lower of the two planes (each, carried past
+                # the line, rises above the other face), at a valley the higher. Test just inside face a.
                 if abs(za - zb) < 5:
                     kind = "ridge"
                 else:
-                    ga, gb = (fa.plane[0], fa.plane[1]), (fb.plane[0], fb.plane[1])
-                    ca, cb = fa.poly.centroid, fb.poly.centroid
-                    down_a = (ca.x - mx) * ga[0] + (ca.y - my) * ga[1] < 0
-                    down_b = (cb.x - mx) * gb[0] + (cb.y - my) * gb[1] < 0
-                    kind = "hip" if down_a and down_b else "valley"
+                    L = math.hypot(x1 - x0, y1 - y0)
+                    nx, ny = -(y1 - y0) / L, (x1 - x0) / L
+                    pa = min(((mx + nx * 60, my + ny * 60), (mx - nx * 60, my - ny * 60)),
+                             key=lambda q: fa.poly.distance(Point(q)))
+                    kind = "hip" if fb.z(*pa) > fa.z(*pa) else "valley"
                 g.lines.append((kind, (x0, y0), (x1, y1)))
     return g
 
@@ -325,15 +326,30 @@ def _lift(poly: Polygon, plane: tuple, dz: float) -> trimesh.Trimesh | None:
     return m
 
 
-def roof_meshes(g: RoofGeom) -> dict[str, list[trimesh.Trimesh]]:
-    """The roof as 3D parts: 'roof' (its sloping faces, thick), 'gable' (the walls under its gable ends)."""
+def _seamless(m: trimesh.Trimesh, edge) -> trimesh.Trimesh:
+    """A roof face's slab without its upright sides where it meets the next face: only the sides along the roof's
+    edge (eaves and verges) stay. Between two faces at different slopes a side would poke up through the other."""
+    upright = np.abs(m.face_normals[:, 2]) < 1e-3
+    cx, cy = m.triangles_center[:, 0], m.triangles_center[:, 1]
+    inner = np.array([u and edge.distance(Point(x, y)) > 1.0 for u, x, y in zip(upright, cx, cy)])
+    if inner.any():
+        m.update_faces(~inner)
+        m.remove_unreferenced_vertices()
+    return m
+
+
+def roof_meshes(g: RoofGeom, seamless: bool = False) -> dict[str, list[trimesh.Trimesh]]:
+    """The roof as 3D parts: 'roof' (its sloping faces, thick), 'gable' (the walls under its gable ends).
+    seamless: leave out each face's sides where it meets the next, for one continuous roof to look at (a viewer,
+    an elevation); without it each face is a closed solid of its own (an IFC slab)."""
     slope = math.tan(math.radians(g.pitch))
     dz = g.thickness * math.sqrt(1 + slope * slope)
     out: dict[str, list] = {"roof": [], "gable": []}
+    edge = g.eaves.boundary
     for f in g.faces:
         m = _lift(f.poly, f.plane, dz)
         if m is not None:
-            out["roof"].append(m)
+            out["roof"].append(_seamless(m, edge) if seamless else m)
     for p, q, prof, t in g.gables:
         dx, dy = q[0] - p[0], q[1] - p[1]
         L = math.hypot(dx, dy)

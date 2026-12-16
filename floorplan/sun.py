@@ -16,7 +16,7 @@ import ezdxf
 import numpy as np
 import shapely
 from ezdxf import units
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
 from .geometry2d import polys
@@ -26,8 +26,10 @@ from .model3d import build_model3d
 log = logging.getLogger(__name__)
 
 LEAVE_OUT = {"furniture", "upholstery", "fixture", "plant"}  # indoors: never in the sun
-HOUR_COLOURS = [(64, 96, 168), (92, 76, 160), (136, 70, 140), (168, 78, 96), (184, 104, 60), (160, 132, 52),
-                (96, 140, 72), (52, 128, 128)]
+# morning cool to evening warm, each its own hue
+HOUR_COLOURS = [(59, 111, 182), (42, 157, 143), (122, 170, 90), (214, 172, 60), (232, 128, 58), (206, 76, 82),
+                (150, 86, 170), (90, 90, 150)]
+SITE_MM = 1500  # works further than this outside the building (a compound wall on the plot line) cast no shadow here
 
 
 def sun_position(lat: float, lon: float, when: dt.datetime, utc_offset: float) -> tuple[float, float]:
@@ -114,9 +116,17 @@ def sun_study(plan: Plan, rules: dict, latitude: float, longitude: float, date: 
         raise ValueError("the plan has no rooms yet")
     off = longitude / 15 if utc_offset is None else float(utc_offset)
     model = build_model3d(plan, rules)
-    meshes = [p.mesh for p in model.parts if p.kind not in LEAVE_OUT and len(p.mesh.faces)]
     ground = -plinth(rules)
     base = building_ground(plan, rules)
+    reach = base.buffer(SITE_MM)
+    meshes = []
+    for p in model.parts:
+        if p.kind in LEAVE_OUT or not len(p.mesh.faces):
+            continue
+        (x0, y0, _), (x1, y1, _) = p.mesh.bounds
+        if p.kind in ("element", "rail") and not reach.contains(box(x0, y0, x1, y1)):
+            continue  # site works out on the plot: the study is of the building
+        meshes.append(p.mesh)
     hours = []
     for h, m in _times(times):
         alt, az = sun_position(latitude, longitude, dt.datetime(day.year, day.month, day.day, h, m), off)
@@ -154,6 +164,7 @@ def _draw(plan, rules, base, model, hours, lat, lon, day, north_deg, clock):
     cx, cy = base.centroid.x, base.centroid.y
     size = max(base.bounds[2] - base.bounds[0], base.bounds[3] - base.bounds[1])
     shown = [shadow for _, shadow, _ in hours if shadow is not None]
+    labels = []  # drawn last, over every shadow
     ex = unary_union([base, *shown]).bounds if shown else base.bounds
     th = max(250.0, size / 40, max(ex[2] - ex[0], ex[3] - ex[1]) / 70)  # text to suit the sheet the shadows make
     for k, (row, shadow, s) in enumerate(hours):
@@ -178,12 +189,9 @@ def _draw(plan, rules, base, model, hours, lat, lon, day, north_deg, clock):
         ray.rgb = (214, 140, 24)
         disc = msp.add_circle(sun, th * 0.45, dxfattribs={"layer": "A-SUN-RAYS"})
         disc.rgb = (214, 140, 24)
-        t = msp.add_mtext(f"{row['time']}  ·  ALT {row['altitude_deg']:.0f}°  ·  AZ {row['azimuth_deg']:.0f}°",
-                          dxfattribs={"layer": "A-SUN-TEXT", "style": "PLAN", "char_height": th * 0.5})
-        t.set_location((sun[0], sun[1] - th * 0.7), attachment_point=2)
-        t2 = msp.add_mtext(f"{row['time']}  {row['shadow_area_m2']} m²", dxfattribs={"layer": layer, "style": "PLAN", "char_height": th * 0.45})
-        t2.rgb = rgb
-        t2.set_location(tip, attachment_point=5)
+        labels.append((f"{row['time']}  ·  ALT {row['altitude_deg']:.0f}°  ·  AZ {row['azimuth_deg']:.0f}°", "A-SUN-TEXT",
+                       None, (sun[0], sun[1] - th * 0.7), 2, 0.5))
+        labels.append((f"{row['time']}  {row['shadow_area_m2']} m²", layer, rgb, tip, 5, 0.5))
     for q in polys(base):
         msp.add_lwpolyline(list(q.exterior.coords), close=True, dxfattribs={"layer": "A-SUN-BLDG"})
         h = msp.add_hatch(color=9, dxfattribs={"layer": "A-SUN-BLDG"})
@@ -193,6 +201,15 @@ def _draw(plan, rules, base, model, hours, lat, lon, day, north_deg, clock):
         msp.add_lwpolyline(list(rg.eaves.exterior.coords), close=True, dxfattribs={"layer": "A-SUN-ROOF", "linetype": "DASHED2"})
         for _, p, q in rg.lines:
             msp.add_line(p, q, dxfattribs={"layer": "A-SUN-ROOF"})
+    if plan.plot_w and plan.plot_h:  # the plot, for scale against the shadows
+        doc.layers.add("A-SUN-PLOT", color=8, lineweight=25)
+        msp.add_lwpolyline([(0, 0), (plan.plot_w, 0), (plan.plot_w, plan.plot_h), (0, plan.plot_h)], close=True,
+                           dxfattribs={"layer": "A-SUN-PLOT", "linetype": "DASHDOT"})
+    for text, layer, rgb, at, attach, k in labels:
+        t = msp.add_mtext(text, dxfattribs={"layer": layer, "style": "PLAN", "char_height": th * k})
+        if rgb:
+            t.rgb = tuple(int(c * 0.75) for c in rgb)
+        t.set_location(at, attachment_point=attach)
     allg = unary_union([base, *shown]) if shown else base
     x0, y0, x1, y1 = allg.bounds
     # true north
