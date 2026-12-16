@@ -950,6 +950,21 @@ def add_dimension(a: Annotated[list | str, P(END)],
     return _j(S.add_dimension(a, b, along, offset, storey))
 
 
+@tool("Sun study", idempotent=True)
+def sun_study(latitude: Annotated[float, P("Of the site, degrees, north positive (Mumbai 19.07).")],
+              longitude: Annotated[float, P("Of the site, degrees, east positive (Mumbai 72.88).")],
+              date: Annotated[str, P("YYYY-MM-DD. The solstices (06-21, 12-21) show the extremes.")],
+              times: Annotated[list[str], P("24-hour HH:MM times, like ['09:00', '12:00', '15:00'].")],
+              utc_offset_hours: Annotated[float | None, P("Read the times as clock time at this offset from UTC (5.5 for India). Omit to read them as local solar time, noon being when the sun is highest.")] = None,
+              north_deg: Annotated[float, P("Where true north is, in degrees clockwise from the top of the drawing; 0 when the plan's up is north.")] = 0.0) -> list:
+    """Where the sun is at each time on that day, and the shadow the whole building casts on the ground then:
+    walls, roof, chajjas, balconies, site works, from the 3D model. Returns each hour's altitude, azimuth (clockwise
+    from north), the shadow's area on the ground outside the building and how far it reaches, plus a site plan
+    with every hour's shadow in its own colour (DXF, one layer per hour, and its PNG, shown here)."""
+    out = S.sun_study(latitude, longitude, date, times, utc_offset_hours, north_deg)
+    return [Image(path=out["preview"]), _j(out)]
+
+
 @tool("Set the roof", idempotent=True)
 def set_roof(kind: Annotated[Literal["gable", "hip", "shed", "flat"], P("gable: two slopes meeting at a ridge, upright gable walls at the ends. hip: slopes on every side. shed: one slope. flat: no pitched roof (the top floor's slab is the roof).")] = "gable",
              pitch_deg: Annotated[float | None, P("Slope, degrees from level (e.g. 22.5, 30, 45). Omit for the rules' default (30).")] = None,

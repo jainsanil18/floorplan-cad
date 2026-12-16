@@ -792,6 +792,17 @@ class PlanSession:
             out["csv_files"] = write_csv(tables, self.workdir, _slug(self.plan.name))
         return out
 
+    def sun_study(self, latitude: float, longitude: float, date: str, times: list[str], utc_offset: float | None = None,
+                  north_deg: float = 0.0, path: str | None = None) -> dict:
+        from .sun import render_png, sun_study
+
+        out = sun_study(self.plan, self.rules, latitude, longitude, date, times, utc_offset, north_deg)
+        p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-sun-{date}.dxf"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        out["doc"].saveas(p)
+        png = render_png(out["doc"], p.with_suffix(".png"))
+        return {"hours": out["hours"], "clock": out["clock"], "file": str(p), "preview": str(png)}
+
     def set_roof(self, kind: str = "gable", pitch_deg: float | None = None, overhang_mm: float | None = None,
                  ridge: str | None = None, falls: str | None = None) -> dict:
         """A pitched roof over the top storey, or kind='flat' for none."""

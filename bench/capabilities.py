@@ -66,6 +66,10 @@ class Tools:
                 return json.loads(out)
             except ValueError:
                 return out
+        if isinstance(out, list):  # a picture and its JSON: what Claude reads is the JSON
+            for x in out:
+                if isinstance(x, str) and x.lstrip().startswith("{"):
+                    return json.loads(x)
         return out
 
     @property
