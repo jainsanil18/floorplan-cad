@@ -83,6 +83,8 @@ Smoke "DXF import" { & $cli import examples\two-storey-house.dxf -o build\smoke\
 # and a whole MCP session, as Claude runs it: the extension in the installed app starts this same program
 $env:FLOORPLAN_EXE = $cli; $env:FLOORPLAN_SMOKE_WORKDIR = "$PWD\build\smoke\mcp"
 Smoke "MCP session, as Claude runs it" { uv run --no-sync python scripts\smoke_mcp.py }
+# and the Studio, as the app shows it: its pages draw plans as SVG, a module no command-line export needs
+Smoke "Studio: plan drawing (SVG), picture, live 3D" { uv run --no-sync python scripts\smoke_studio.py }
 Remove-Item Env:FLOORPLAN_EXE, Env:FLOORPLAN_SMOKE_WORKDIR
 $ErrorActionPreference = "Stop"
 

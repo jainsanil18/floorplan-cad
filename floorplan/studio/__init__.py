@@ -539,6 +539,11 @@ def make_handler(studio: Studio, port_ref: list):
                 return self._send(404, b"not found", "text/plain")
             except (KeyError, ValueError, FileNotFoundError) as e:
                 return self._json({"error": str(e.args[0] if e.args else e)}, 400)
+            except Exception as e:  # noqa: BLE001 - a bug answers 500 (logged), not a dropped connection the page waits on
+                import traceback
+                print(f"[studio] GET {url.path} failed:", file=sys.stderr)
+                traceback.print_exc()
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
 
         def _assistant(self, path: str, body: dict):
             """The Claude panel's actions: send a message, stop, start a new chat, sign in."""

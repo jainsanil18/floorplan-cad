@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -375,3 +376,29 @@ def test_import_tool_returns_a_picture(studio, tmp_path):
     out = server.import_dxf(str(make(tmp_path / "w.dxf")))
     assert len(out) == 2 and isinstance(out[0], server.Image)
     assert json.loads(out[1])["drawing_picture"].endswith("-drawing.png")
+
+
+def test_a_failing_page_answers_500_not_a_dropped_connection(studio, monkeypatch):
+    """A packaged build once lacked matplotlib's SVG backend: the plan drawing's request raised ImportError, the
+    handler let it escape and closed the connection unanswered, and the app sat on 'Loading…'. Any unexpected
+    error must come back as a 500 with the reason."""
+    from floorplan import library
+    from floorplan.studio import _running, start
+
+    def broken(*a, **k):
+        raise ModuleNotFoundError("No module named 'matplotlib.backends.backend_svg'")
+
+    import shutil
+
+    shutil.copyfile(HOUSE, library.root() / "house.json")
+    monkeypatch.setattr(library, "picture", broken)
+    url = start(str(HOUSE), open_browser=False)
+    try:
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _call(url + "api/file/picture?path=house.json&fmt=svg")
+        assert e.value.code == 500 and b"backend_svg" in e.value.read()
+        assert b"Floorplan CAD" in _call(url)[1]  # and the Studio carries on
+    finally:
+        (h := _running.pop("httpd")).shutdown()
+        h.server_close()
+        _running.clear()

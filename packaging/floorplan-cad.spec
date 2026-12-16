@@ -38,7 +38,7 @@ for pkg in ("ifcopenshell", "ezdxf", "trimesh", "shapely", "mapbox_earcut"):
 # the MCP SDK, minus its own command-line tool (needs typer, which this program does not use)
 hidden += collect_submodules("mcp", filter=lambda name: not name.startswith("mcp.cli"))
 datas += collect_data_files("mcp")
-hidden += collect_submodules("floorplan") + collect_submodules("pydantic") + ["matplotlib.backends.backend_agg"]
+hidden += collect_submodules("floorplan") + collect_submodules("pydantic") + ["matplotlib.backends.backend_agg", "matplotlib.backends.backend_svg"]  # PNG pictures; SVG drawings on the app's pages
 # Windows build under Wine: ship Microsoft's C++ runtime DLLs (see packaging/wine/Dockerfile)
 import glob, os
 if sys.platform == "win32" and os.environ.get("FLOORPLAN_VCREDIST"):
