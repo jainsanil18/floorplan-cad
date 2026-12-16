@@ -30,7 +30,7 @@ from .paths import (
 
 DEFAULT_RULES = Path(__file__).parent / "rules" / "default.yaml"
 # where new keys may be added (anywhere else a key must already exist in the defaults)
-OPEN_SECTIONS = ("room_types", "materials", "finishes.floors", "furniture_kinds")
+OPEN_SECTIONS = ("room_types", "materials", "finishes.floors", "furniture_kinds", "element_kinds")
 PROJECT_RULES = "rule_changes"  # the key in project.json that holds a project's own rule changes
 SCOPES = ("project", "rules_file")
 RULES_HEAD = ("# Changes to the Floorplan CAD rules, merged over the built-in defaults.\n"

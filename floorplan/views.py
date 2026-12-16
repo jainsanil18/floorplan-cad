@@ -1,0 +1,288 @@
+"""Elevations and sections, worked out from the 3D model so they always agree with it.
+
+An elevation looks at the building from one side: every face of the model that faces the viewer is projected onto
+a vertical plane, and the faces are taken nearest first, each keeping only what the nearer ones leave uncovered
+(hidden-line removal by area). A section does the same with the model cut along a line: what is beyond the line
+is seen as in an elevation, and what the line cuts through (walls, slabs, columns, beams, the stair) is drawn as cut
+faces, filled. Everything lands in a DXF of its own, the views side by side with ground line, floor levels and
+titles."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+import ezdxf
+import numpy as np
+import trimesh
+from ezdxf import units
+from shapely.geometry import LineString, Polygon, box
+from shapely.ops import polygonize, unary_union
+
+from .geometry2d import polys
+from .model import Plan, Section, elevation, footprint, storey_count, storey_name, wall_height
+from .model3d import build_model3d
+
+log = logging.getLogger(__name__)
+
+# looking direction (into the drawing) and the drawing's left-to-right axis, both in plan x/y
+LOOK = {"N": ((0, 1), (1, 0)), "S": ((0, -1), (-1, 0)), "E": ((1, 0), (0, -1)), "W": ((-1, 0), (0, 1))}
+ELEVATIONS = {"south": "N", "north": "S", "west": "E", "east": "W"}  # a side's elevation looks at it from outside
+LEAVE_OUT = {"furniture", "upholstery", "fixture", "plant"}
+CUT_FILLED = {"wall", "wall_cut", "slab", "column", "element", "stair", "floor"}
+MIN_AREA = 50.0  # mm²: slivers left over by the hidden-face pass are dropped
+SITE_MM = 1500.0  # elements further than this outside the building's footprint are site works, not in elevations
+ABOVE_GROUND = box(-1e7, 0, 1e7, 1e6)
+
+
+@dataclass
+class View:
+    title: str
+    faces: list = field(default_factory=list)  # (polygon in (u, z), part kind)
+    cut: list = field(default_factory=list)  # (polygon, part kind): what a section cuts through
+    u0: float = 0.0
+    u1: float = 0.0
+    z1: float = 0.0
+    levels: list = field(default_factory=list)  # (z, text)
+
+
+def _project(points: np.ndarray, d: tuple, u: tuple) -> np.ndarray:
+    return np.column_stack([points[:, 0] * u[0] + points[:, 1] * u[1], points[:, 2]])
+
+
+def _faces_toward(mesh: trimesh.Trimesh, d: tuple, u: tuple, kind: str, beyond: float | None = None) -> list[tuple[float, Polygon, str]]:
+    """The mesh's faces that face the viewer, merged into one polygon per plane (same normal, same offset), with
+    how far away each is. (Grouping by plane, not by trimesh's facets, needs no graph library.) beyond: only faces
+    past this depth (a section's cut); the model's faces toward a viewer are upright and flat, so each face is
+    wholly on one side of an upright cut."""
+    dv = np.array([d[0], d[1], 0.0])
+    normals = mesh.face_normals
+    keep = normals @ dv < -0.05
+    if beyond is not None:
+        keep &= mesh.triangles_center @ dv > beyond - 0.5
+    facing = np.where(keep)[0]
+    if not len(facing):
+        return []
+    offs = np.einsum("ij,ij->i", normals[facing], mesh.triangles_center[facing])
+    keys = np.column_stack([np.round(normals[facing], 3), np.round(offs, 0)])
+    groups: dict[tuple, list[int]] = {}
+    for i, key in zip(facing, map(tuple, keys)):
+        groups.setdefault(key, []).append(i)
+    out = []
+    for idx in groups.values():
+        tris = [Polygon(_project(mesh.vertices[mesh.faces[i]], d, u)) for i in idx]
+        poly = unary_union([t for t in tris if t.area > 1e-6])
+        if poly.is_empty:
+            continue
+        out.append((float(np.mean(mesh.triangles_center[idx] @ dv)), poly, kind))
+    return out
+
+
+def _hide(faces: list[tuple[float, Polygon, str]]) -> list[tuple[Polygon, str]]:
+    """Nearest first: each face keeps what nearer faces don't cover. Faces at the same depth go in together."""
+    faces.sort(key=lambda f: f[0])
+    covered = None
+    out = []
+    k = 0
+    while k < len(faces):
+        depth = faces[k][0]
+        group = []
+        while k < len(faces) and faces[k][0] - depth < 1.0:
+            group.append(faces[k])
+            k += 1
+        for _, poly, kind in group:
+            vis = poly if covered is None else poly.difference(covered)
+            for p in polys(vis):
+                if p.area > MIN_AREA:
+                    out.append((p, kind))
+        layer = unary_union([g[1] for g in group])
+        covered = layer if covered is None else covered.union(layer)
+    return out
+
+
+def _cut_region(mesh: trimesh.Trimesh, dv: np.ndarray, at: float, d: tuple, u: tuple):
+    """Where the plane (dv · p = at) cuts the mesh, as polygons in (u, z): each triangle that crosses the plane
+    gives a segment; the segments are polygonised, and a face is inside the solid when a ray from it crosses the
+    segments an odd number of times. (trimesh's own section needs scipy, which is not shipped.)"""
+    dist = mesh.vertices @ dv - at
+    tri = dist[mesh.faces]
+    cross = np.where((tri.min(axis=1) < -1e-6) & (tri.max(axis=1) > 1e-6))[0]
+    if not len(cross):
+        return None
+    segs = []
+    for f in cross:
+        idx = mesh.faces[f]
+        pts = []
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            da, db = tri[f, a], tri[f, b]
+            if (da < 0) != (db < 0) and abs(da - db) > 1e-12:
+                t = da / (da - db)
+                pts.append(mesh.vertices[idx[a]] + t * (mesh.vertices[idx[b]] - mesh.vertices[idx[a]]))
+        if len(pts) == 2:
+            q = _project(np.array(pts), d, u)
+            if np.hypot(*(q[1] - q[0])) > 1e-3:
+                segs.append(((round(q[0][0], 2), round(q[0][1], 2)), (round(q[1][0], 2), round(q[1][1], 2))))
+    if not segs:
+        return None
+    lines = unary_union([LineString(sg) for sg in segs])
+    faces = [f for f in polygonize(lines) if f.area > 1]
+    if not faces:
+        return None
+    arr = np.array(segs)  # (n, 2, 2)
+    inside = []
+    for f in faces:
+        px, pz = f.representative_point().coords[0]
+        z0, z1 = arr[:, 0, 1], arr[:, 1, 1]
+        hit = (z0 > pz) != (z1 > pz)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            xs = arr[hit, 0, 0] + (pz - z0[hit]) * (arr[hit, 1, 0] - arr[hit, 0, 0]) / (z1[hit] - z0[hit])
+        if int(np.sum(xs > px)) % 2:
+            inside.append(f)
+    return unary_union(inside) if inside else None
+
+
+def _levels(plan: Plan, rules: dict) -> list[tuple[float, str]]:
+    out = []
+    for s in range(storey_count(plan)):
+        E = elevation(plan, rules, s)
+        out.append((E, f"{storey_name(plan, s).upper()}  FFL {'+' if E > 0 else '±'}{E / 1000:.3f}"))
+    top = storey_count(plan) - 1
+    out.append((elevation(plan, rules, top) + wall_height(plan, rules, top), f"TOP OF WALLS  +{(elevation(plan, rules, top) + wall_height(plan, rules, top)) / 1000:.3f}"))
+    return out
+
+
+def _view(model, plan: Plan, rules: dict, look: str, title: str, cut_at: float | None = None) -> View:
+    d, u = LOOK[look]
+    faces, cut = [], []
+    to_cut: dict[tuple, list] = {}
+    dv = np.array([d[0], d[1], 0.0])
+    fp = footprint(plan)
+    for part in model.parts:
+        if part.kind in LEAVE_OUT or not len(part.mesh.faces):
+            continue
+        if cut_at is None and fp and part.kind in ("element", "rail"):  # an elevation is of the building: site works
+            (x0, y0, _), (x1, y1, _) = part.mesh.bounds  # (a compound wall on the plot line) are left out
+            if x1 < fp[0] - SITE_MM or x0 > fp[2] + SITE_MM or y1 < fp[1] - SITE_MM or y0 > fp[3] + SITE_MM or \
+                    (x1 - x0 > fp[2] - fp[0] + 2 * SITE_MM) or (y1 - y0 > fp[3] - fp[1] + 2 * SITE_MM):
+                continue
+        mesh = part.mesh
+        if cut_at is not None:
+            lo, hi = (mesh.bounds @ dv).min(), (mesh.bounds @ dv).max()
+            if hi < cut_at - 0.5:
+                continue  # all of it is behind the viewer
+            if lo < cut_at - 0.5:  # walls are cut together with their tops, which are parts of their own
+                key = ("wall", part.storey) if part.kind in ("wall", "wall_cut") else (id(part),)
+                to_cut.setdefault(key, ["wall" if key[0] == "wall" else part.kind, []])[1].append(mesh)
+        faces += _faces_toward(mesh, d, u, part.kind, cut_at)
+    for kind, meshes in to_cut.values():
+        region = _cut_region(trimesh.util.concatenate(meshes) if len(meshes) > 1 else meshes[0], dv, cut_at, d, u)
+        if region is not None:
+            cut.append((region, kind))
+    if cut:  # what is cut is nearest of all, and hides what is beyond it
+        faces += [(-1e9, p, "cut") for p, _ in cut]
+    v = View(title)
+    v.faces = [(p, k) for p, k in _hide(faces) if k != "cut"]
+    if cut_at is None:  # an elevation stops at the ground
+        v.faces = [(q, k) for p, k in v.faces for q in polys(p.intersection(ABOVE_GROUND)) if q.area > MIN_AREA]
+    v.cut = [(p, k) for p, k in cut]
+    allp = [p for p, _ in v.faces] + [p for p, _ in v.cut]
+    if allp:
+        x1, _, x2, z2 = unary_union(allp).bounds
+        v.u0, v.u1, v.z1 = x1, x2, z2
+    v.levels = _levels(plan, rules)
+    return v
+
+
+def section_line(plan: Plan, sec: Section) -> tuple[str, float]:
+    """(look, where along the look direction the cut is) for a section."""
+    d, _ = LOOK[sec.look]
+    at = sec.y if sec.x is None else sec.x
+    return sec.look, at * (d[0] + d[1])
+
+
+def views(plan: Plan, rules: dict, which: list[str]) -> list[View]:
+    """which: 'north', 'south', 'east', 'west' (elevations), or a section's id or label."""
+    model = build_model3d(plan, rules, None)
+    out = []
+    for w in which:
+        key = w.lower()
+        if key in ELEVATIONS:
+            out.append(_view(model, plan, rules, ELEVATIONS[key], f"{key.upper()} ELEVATION"))
+            continue
+        sec = next((s for s in plan.sections if s.id.lower() == key or s.label.lower() == key), None)
+        if sec is None:
+            raise ValueError(f"no view {w!r}: give north, south, east, west or a section ({', '.join(s.label for s in plan.sections) or 'none yet: add_section'})")
+        look, at = section_line(plan, sec)
+        out.append(_view(model, plan, rules, look, f"SECTION {sec.label}-{sec.label}", cut_at=at))
+    return out
+
+
+def build_views_dxf(plan: Plan, rules: dict, which: list[str]):
+    from .export import _setup_layers
+
+    doc = ezdxf.new("R2018", setup=True, units=units.MM)
+    doc.header["$MEASUREMENT"] = 1
+    doc.header["$LWDISPLAY"] = 1
+    scale = rules["drawing"]["scale"]
+    doc.header["$LTSCALE"] = 5 * scale
+    msp = doc.modelspace()
+    L = _setup_layers(doc, rules)
+    style = doc.styles.add("PLAN", font=rules["text"]["font"])
+    style.dxf.height = 0
+    lay = {"line": ("A-ELEV", 7, 25), "far": ("A-ELEV-FAR", 8, 13), "glass": ("A-ELEV-GLAZ", 5, 18), "cut": ("A-SECT-CUT", 7, 50),
+           "ground": ("A-ELEV-GRND", 7, 70), "level": ("A-ELEV-LEVL", 3, 18)}
+    for name, color, lw in lay.values():
+        doc.layers.add(name, color=color, lineweight=lw)
+    th = rules["text"]["title_height_mm"] * scale
+    small = 2.0 * scale
+    x = 0.0
+    for v in views(plan, rules, which):
+        dx = x - v.u0
+        width = v.u1 - v.u0
+        for poly, kind in v.faces:
+            layer = lay["glass"][0] if kind == "glass" else lay["line"][0]
+            for ring in [poly.exterior, *poly.interiors]:
+                msp.add_lwpolyline([(px + dx, pz) for px, pz in ring.coords], close=True, dxfattribs={"layer": layer})
+            if kind == "glass":
+                h = msp.add_hatch(color=254, dxfattribs={"layer": layer})
+                for k, ring in enumerate([poly.exterior, *poly.interiors]):
+                    h.paths.add_polyline_path([(px + dx, pz) for px, pz in list(ring.coords)[:-1]], is_closed=True, flags=1 if k == 0 else 0)
+        for poly, kind in v.cut:
+            for p in polys(poly):
+                rings = [p.exterior, *p.interiors]
+                if kind in CUT_FILLED:
+                    h = msp.add_hatch(color=256, dxfattribs={"layer": lay["cut"][0]})
+                    h.rgb = (60, 60, 60)
+                    for k, ring in enumerate(rings):
+                        h.paths.add_polyline_path([(px + dx, pz) for px, pz in list(ring.coords)[:-1]], is_closed=True, flags=1 if k == 0 else 0)
+                for ring in rings:
+                    msp.add_lwpolyline([(px + dx, pz) for px, pz in ring.coords], close=True, dxfattribs={"layer": lay["cut"][0]})
+        pad = 1500
+        msp.add_line((x - pad, 0), (x + width + pad, 0), dxfattribs={"layer": lay["ground"][0]})
+        for z, text in v.levels:  # a level mark on the right: a short line, a triangle and the level
+            xr = x + width + pad * 0.4
+            msp.add_line((x + width + 100, z), (xr + small * 4, z), dxfattribs={"layer": lay["level"][0]})
+            tri = small * 0.8
+            msp.add_solid([(xr, z), (xr - tri / 2, z + tri), (xr + tri / 2, z + tri)], dxfattribs={"layer": lay["level"][0]})
+            mt = msp.add_mtext(text, dxfattribs={"layer": lay["level"][0], "style": "PLAN", "char_height": small})
+            mt.set_location((xr + small * 4.5, z), attachment_point=4)
+        mt = msp.add_mtext(v.title, dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th})
+        mt.set_location((x, -th * 2.5), attachment_point=7)
+        mt = msp.add_mtext(f"{plan.name.upper()}   ·   SCALE 1:{scale}", dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th * 0.45})
+        mt.set_location((x, -th * 3.2), attachment_point=7)
+        x += width + pad * 2 + small * 40
+    return doc
+
+
+def render_views_png(plan: Plan, rules: dict, which: list[str], path, dpi: int = 110):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from ezdxf.addons.drawing import matplotlib as mpl_draw
+
+    from .export import _ensure_fonts
+
+    _ensure_fonts()
+    doc = build_views_dxf(plan, rules, which)
+    mpl_draw.qsave(doc.modelspace(), str(path), bg="#FFFFFF", dpi=dpi, size_inches=(14, 8 if len(which) <= 2 else 6))
+    return path

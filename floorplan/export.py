@@ -15,7 +15,11 @@ from .model import (
     Plan, Window, clear_area_m2, clear_rect, clear_size, footprint, room_type_rules, storey_count, storey_name, storey_plan,
     window_span,
 )
+from .elements.geom import geoms, joined, placed
+from .elements.point import grid_lines
 from .furniture import plan_lines
+from .site import setback_by_side
+from .site import summary as site_summary
 from .stairs import openings_above, stair_geoms
 
 DEFAULT_LABEL = "{NAME}\n{AREA:.1f} m²\n{W:.2f} x {D:.2f}"
@@ -105,11 +109,13 @@ def build_dxf(plan: Plan, rules: dict):
     ds.set_arrows(blk="ARCHTICK")
 
     n = storey_count(plan)
+    fp = footprint(plan)
     if n == 1:
         _draw_storey(doc, msp, plan, plan, 0, L, rules, single=True)
+        if rules["drawing"].get("schedules") and fp:
+            _draw_schedules(msp, plan, rules, L, fp[2] + rules["storeys"]["sheet_gap_mm"], fp[3])
         return doc
     # several storeys: each is a block in its own true coordinates, inserted side by side
-    fp = footprint(plan)
     ext = rules["walls"]["exterior_mm"]
     margin = ext + 2 * (dcfg["first_offset_mm"] + dcfg["row_gap_mm"]) * scale
     pitch = (fp[2] - fp[0]) + margin + rules["storeys"]["sheet_gap_mm"]
@@ -120,6 +126,8 @@ def build_dxf(plan: Plan, rules: dict):
         block = doc.blocks.new(f"FLOOR-{st}-{storey_name(plan, st).upper().replace(' ', '-')}")
         _draw_storey(doc, block, sub, plan, st, L, rules, single=False)
         msp.add_blockref(block.name, (st * pitch, 0))
+    if rules["drawing"].get("schedules"):
+        _draw_schedules(msp, plan, rules, L, (n - 1) * pitch + fp[2] + rules["storeys"]["sheet_gap_mm"], fp[3])
     return doc
 
 
@@ -174,12 +182,16 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
     walls = geo.solid
     holes = openings_above(whole, rules, storey)
     void = unary_union(holes) if holes else None
+    gs = placed(geoms(whole, rules, storey))  # columns, chajjas, shafts, beams, symbols ... of this storey
+    cols = joined(gs)  # the columns that join the walls: one outline with them
     # --- room fills: the room's rectangle minus the walls (and any stairwell) --
     for r in plan.rooms:
         if r.w <= 0 or r.h <= 0:
             continue
         hatch = msp.add_hatch(color=256, dxfattribs={"layer": _fill_layer(doc, rules, r.type)})
         area = r.poly().difference(walls)
+        if cols is not None:
+            area = area.difference(cols)
         if void is not None:
             area = area.difference(void)
         for poly in polys(area):
@@ -190,9 +202,9 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
     walls = geo.cut
 
     wall_fill = rules.get("wall_fill")
-    for poly in polys(walls):
-        rings = [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]
-        if wall_fill:
+    if wall_fill:  # the walls' fill stops at the columns, which get their own
+        for poly in polys(walls.difference(cols) if cols is not None else walls):
+            rings = [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]
             hatch = msp.add_hatch(color=256, dxfattribs={"layer": L["walls"]})
             if isinstance(wall_fill.get("color"), (list, tuple)):
                 hatch.rgb = tuple(wall_fill["color"])
@@ -200,8 +212,10 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
                 hatch.dxf.color = int(wall_fill["color"])
             for i, ring in enumerate(rings):
                 hatch.paths.add_polyline_path(ring[:-1], is_closed=True, flags=1 if i == 0 else 0)
-        for ring in rings:
+    for poly in polys(walls.union(cols) if cols is not None else walls):  # one outline round walls and columns
+        for ring in [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]:
             msp.add_lwpolyline(ring[:-1], close=True, dxfattribs={"layer": L["walls"]})
+    _draw_elements(doc, msp, gs, L, rules, plan)
 
     # --- doors and windows -------------------------------------------------------
     plan_cut = float(rules.get("stairs", {}).get("cut_mm", 1200))
@@ -249,6 +263,10 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
             msp.add_arc(P, leaf, start, end, dxfattribs={"layer": L["doors"]})
 
     _draw_stairs(msp, whole, storey, L, rules)
+    if rules["drawing"].get("opening_tags", True):
+        _draw_opening_tags(msp, plan, geo, L, rules)
+    if whole.sections:
+        _draw_section_marks(msp, whole, L, rules)
 
     # --- furniture and fixtures: thin grey lines, under the room labels
     flayer = L.get("furniture") or L["labels"]
@@ -260,6 +278,9 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
             pts = ln[:-1] if closed else ln
             if len(pts) >= 2:
                 msp.add_lwpolyline(pts, close=closed, dxfattribs={"layer": flayer})
+
+    if rules["drawing"].get("grid", True):
+        _draw_grid(doc, msp, plan, whole, L, rules)
 
     # --- room labels ------------------------------------------------------------
     base_h = rules["text"]["label_height_mm"] * scale
@@ -309,6 +330,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         # --- plot line and title --------------------------------------------------
         if plan.plot_w and plan.plot_h:
             msp.add_lwpolyline([(0, 0), (plan.plot_w, 0), (plan.plot_w, plan.plot_h), (0, plan.plot_h)], close=True, dxfattribs={"layer": L["plot"]})
+            _draw_setbacks(msp, plan, L, rules)
 
         if rules["drawing"].get("title_block", True):
             carpet = sum(clear_area_m2(plan, r, rules) for r in plan.rooms)
@@ -321,12 +343,215 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
                  f"CARPET AREA {carpet:.1f} m² ({carpet * 10.7639:.0f} sq ft)   ·   BUILT-UP AREA {built:.1f} m² ({built * 10.7639:.0f} sq ft)")
                 + f"   ·   {dt.date.today():%d %b %Y}",
             ]
+            site = site_summary(whole, rules) if storey == 0 else None
+            if site:
+                lines.append(f"PLOT {site['plot_m2']:.1f} m²   ·   FSI {site['fsi']:.2f}"
+                             + (f" (MAX {site['limits']['max_fsi']})" if site.get("limits", {}).get("max_fsi") else "")
+                             + f"   ·   COVERAGE {site['coverage_pct']:.0f}%"
+                             + (f" (MAX {site['limits']['max_coverage_pct']}%)" if site.get("limits", {}).get("max_coverage_pct") else "")
+                             + f"   ·   HEIGHT {site['height_mm'] / 1000:.2f} m")
             th = rules["text"]["title_height_mm"] * scale
             ty = y1 - first - 2 * gap - th
             mt = msp.add_mtext(lines[0], dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th})
             mt.set_location((x1 - first - gap, ty), attachment_point=1)
             mt = msp.add_mtext("\\P".join(lines[1:]), dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th * 0.45})
             mt.set_location((x1 - first - gap, ty - th * 1.6), attachment_point=1)
+
+
+def _draw_opening_tags(msp, plan: Plan, geo, L: dict, rules: dict) -> None:
+    """Each door's and window's id (D1, W2) beside it, the key to the schedules: a window's outside the building,
+    a door's on the side its leaf doesn't swing into."""
+    scale = rules["drawing"]["scale"]
+    th = 2.0 * scale
+    for o in geo.openings:
+        item, t = o.item, geo.thickness[o.id]
+        mid = (o.start + o.end) / 2
+        if isinstance(item, Window):
+            sign = {"N": 1, "E": 1, "S": -1, "W": -1}[item.side.upper()]
+        else:
+            into = plan.room(item.swing_into or item.room_a) if plan.has_room(item.swing_into or item.room_a) else None
+            if into is None:
+                continue
+            cx, cy = into.poly().centroid.coords[0]
+            here = cy if o.orient == "H" else cx
+            sign = -1 if here > o.coord else 1  # away from the room the leaf swings into
+        off = o.coord + sign * (t / 2 + th * 0.9)
+        at = (mid, off) if o.orient == "H" else (off, mid)
+        mt = msp.add_mtext(item.id, dxfattribs={"layer": L["doors"] if not isinstance(item, Window) else L["windows"], "style": "PLAN", "char_height": th})
+        mt.set_location(at, attachment_point=5)
+
+
+def _draw_setbacks(msp, plan: Plan, L: dict, rules: dict) -> None:
+    """The buildable area inside the setbacks, dashed, with each setback's size written in it."""
+    sb = setback_by_side(rules)
+    if not any(sb.values()):
+        return
+    W, H = plan.plot_w, plan.plot_h
+    scale = rules["drawing"]["scale"]
+    th = 2.0 * scale
+    pts = [(sb["W"], sb["S"]), (W - sb["E"], sb["S"]), (W - sb["E"], H - sb["N"]), (sb["W"], H - sb["N"])]
+    msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": L["plot"]})
+    for side, v in sb.items():
+        if not v:
+            continue
+        at, rot = {"S": ((W / 2, v / 2), 0), "N": ((W / 2, H - v / 2), 0), "W": ((v / 2, H / 2), 90), "E": ((W - v / 2, H / 2), 90)}[side]
+        mt = msp.add_mtext(f"SETBACK {v:.0f}", dxfattribs={"layer": L["plot"], "style": "PLAN", "char_height": th, "rotation": rot})
+        mt.set_location(at, attachment_point=5)
+
+
+def _draw_section_marks(msp, whole: Plan, L: dict, rules: dict) -> None:
+    """Each section's cut line across the building, with a bubble at each end holding its letter and an arrow
+    showing which way it looks (section A-A)."""
+    fp = footprint(whole)
+    if not fp:
+        return
+    scale = rules["drawing"]["scale"]
+    layer = L.get("section") or L["labels"]
+    r = 4.0 * scale
+    reach = rules["walls"]["exterior_mm"] + 20 * scale  # past the grid's bubbles
+    look = {"N": (0, 1), "S": (0, -1), "E": (1, 0), "W": (-1, 0)}
+    for sec in whole.sections:
+        dx, dy = look[sec.look]
+        if sec.y is not None:
+            a, b = (fp[0] - reach, sec.y), (fp[2] + reach, sec.y)
+        else:
+            a, b = (sec.x, fp[1] - reach), (sec.x, fp[3] + reach)
+        msp.add_line(a, b, dxfattribs={"layer": layer})
+        for end, out in ((a, -1), (b, 1)):
+            c = (end[0] + (out * r if sec.y is not None else 0), end[1] + (out * r if sec.x is not None else 0))
+            msp.add_circle(c, r, dxfattribs={"layer": layer})
+            mt = msp.add_mtext(sec.label, dxfattribs={"layer": layer, "style": "PLAN", "char_height": r * 0.9})
+            mt.set_location(c, attachment_point=5)
+            tip = (c[0] + dx * r * 2.1, c[1] + dy * r * 2.1)
+            base = (c[0] + dx * r, c[1] + dy * r)
+            msp.add_solid([tip, (base[0] - dy * r * 0.6, base[1] - dx * r * 0.6), (base[0] + dy * r * 0.6, base[1] + dx * r * 0.6)],
+                          dxfattribs={"layer": layer})
+
+
+def _draw_schedules(msp, plan: Plan, rules: dict, L: dict, x0: float, y0: float) -> None:
+    """The door and window schedules as tables, starting at (x0, y0) (their top left) and going down."""
+    from .schedule import schedules
+
+    scale = rules["drawing"]["scale"]
+    th = 2.2 * scale
+    row = th * 2.0
+    lay = L["labels"]
+    y = y0
+    for name in ("doors", "windows"):
+        t = schedules(plan, rules, [name])[name]
+        if not t["rows"]:
+            continue
+        cols = t["columns"]
+        cells = [cols] + [[str(v) for v in r] for r in t["rows"]]
+        widths = [max(len(str(c[i])) for c in cells) * th * 0.75 + th * 1.5 for i in range(len(cols))]
+        mt = msp.add_mtext(t["title"].upper(), dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th * 1.4})
+        mt.set_location((x0, y + th * 2.2), attachment_point=7)
+        total = sum(widths)
+        for k, c in enumerate(cells):
+            yy = y - k * row
+            msp.add_line((x0, yy), (x0 + total, yy), dxfattribs={"layer": lay})
+            x = x0
+            for i, v in enumerate(c):
+                mt = msp.add_mtext(str(v).replace("_mm", "").replace("_m2", " m²").upper() if k == 0 else str(v),
+                                   dxfattribs={"layer": lay, "style": "PLAN", "char_height": th})
+                mt.set_location((x + th * 0.6, yy - row / 2), attachment_point=4)
+                x += widths[i]
+        yb = y - len(cells) * row
+        msp.add_line((x0, yb), (x0 + total, yb), dxfattribs={"layer": lay})
+        x = x0
+        for w in [0] + widths:
+            x += w
+            msp.add_line((x, y), (x, yb), dxfattribs={"layer": lay})
+        y = yb - th * 6
+
+
+def _element_layer(doc, name: str) -> str:
+    if name not in doc.layers:
+        doc.layers.add(name, color=7, lineweight=35)
+    return name
+
+
+def _draw_elements(doc, msp, gs, L: dict, rules: dict, plan: Plan | None = None) -> None:
+    """Every element of the storey, on its kind's layer: its outline (a column's is part of the walls' outline),
+    filled as its kind says (solid, hatch, outline, or dashed when it is above the plan's cut), a sunken or
+    raised floor's level, a shaft's cross, a symbol's strokes, and each element's tag beside it."""
+    scale = rules["drawing"]["scale"]
+    th = 1.8 * scale
+    centre = None
+    if plan is not None and plan.rooms:
+        c = unary_union([r.poly() for r in plan.rooms]).centroid
+        centre = (c.x, c.y)
+    for g in gs:
+        info, el = g.info, g.el
+        layer = _element_layer(doc, info["layer"])
+        polys_ = [g.poly] if g.poly is not None and g.poly.geom_type == "Polygon" else list(getattr(g.poly, "geoms", []))
+        for poly in polys_:
+            rings = [list(poly.exterior.coords)[:-1]] + [list(r.coords)[:-1] for r in poly.interiors]  # a closed run has a hole
+            if info["plan"] in ("solid", "hatch") and info["bucket"] != "symbol":
+                hatch = msp.add_hatch(color=256, dxfattribs={"layer": layer})
+                if info["plan"] == "hatch":
+                    hatch.set_pattern_fill("ANSI31", scale=0.5 * scale)  # lines ~1.6 mm apart on paper
+                for k, ring in enumerate(rings):
+                    hatch.paths.add_polyline_path(ring, is_closed=True, flags=1 if k == 0 else 0)
+            if not (info["bucket"] == "point" and info.get("joins_walls")) or info["plan"] == "dashed":
+                att = {"layer": layer}
+                if g.dashed:
+                    att["linetype"] = "DASHED"
+                for ring in rings:
+                    msp.add_lwpolyline(ring, close=True, dxfattribs=att)
+        for ln in g.lines:
+            msp.add_lwpolyline(ln, close=False, dxfattribs={"layer": layer})
+        for x, y, text, h in g.texts:
+            mt = msp.add_mtext(text, dxfattribs={"layer": layer, "style": "PLAN", "char_height": h})
+            mt.set_location((x, y), attachment_point=5)
+        if g.level is not None:  # a sunken or raised floor: its level, as on drawings
+            off = g.level[1]
+            cx, cy = g.level[0].representative_point().coords[0]
+            mt = msp.add_mtext(f"FFL {'+' if off > 0 else '-'}{abs(off):.0f}", dxfattribs={"layer": layer, "style": "PLAN", "char_height": th})
+            mt.set_location((cx, cy - th * 1.5), attachment_point=5)
+        if info["bucket"] == "symbol" or g.poly is None:
+            continue
+        x1, y1, x2, y2 = g.poly.bounds
+        if info["bucket"] == "point":
+            at, att = (x2 + th * 0.3, y2 + th * 0.3), 7
+        elif info["bucket"] == "wall" and centre is not None:  # past its free edge, clear of the opening's own tag
+            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+            spots = [(cx, y2 + th), (cx, y1 - th), (x2 + th * 1.5, cy), (x1 - th * 1.5, cy)]
+            d = lambda q: (q[0] - centre[0]) ** 2 + (q[1] - centre[1]) ** 2  # noqa: E731
+            at, att = (max if info.get("face") == "outside" else min)(spots, key=d), 5
+        else:
+            c = g.poly.representative_point()
+            at, att = (c.x, c.y), 5
+        mt = msp.add_mtext(el.label or el.id, dxfattribs={"layer": L["labels"], "style": "PLAN", "char_height": th})
+        mt.set_location(at, attachment_point=att)
+
+
+def _draw_grid(doc, msp, plan: Plan, whole: Plan, L: dict, rules: dict) -> None:
+    """The structural grid: a chain line through each row of columns, with a numbered or lettered bubble at
+    the top (1, 2, 3 ...) and on the right (A, B, C ...), clear of the dimensions on the other two sides."""
+    grid = grid_lines(whole, rules)
+    fp = footprint(plan)
+    if not fp or not (grid["x"] or grid["y"]):
+        return
+    scale = rules["drawing"]["scale"]
+    layer = L.get("grid") or L["dims"]
+    ext = rules["walls"]["exterior_mm"]
+    r = 4.5 * scale  # a 9 mm bubble on paper
+    reach = ext / 2 + 6 * scale
+    x1, y1, x2, y2 = fp[0] - reach, fp[1] - reach, fp[2] + reach, fp[3] + reach
+    th = 3.5 * scale
+
+    def bubble(cx, cy, text):
+        msp.add_circle((cx, cy), r, dxfattribs={"layer": layer, "linetype": "CONTINUOUS"})
+        mt = msp.add_mtext(text, dxfattribs={"layer": layer, "style": "PLAN", "char_height": th})
+        mt.set_location((cx, cy), attachment_point=5)
+
+    for name, x in grid["x"]:
+        msp.add_line((x, y1), (x, y2), dxfattribs={"layer": layer})
+        bubble(x, y2 + r, name)
+    for name, y in grid["y"]:
+        msp.add_line((x1, y), (x2, y), dxfattribs={"layer": layer})
+        bubble(x2 + r, y, name)
 
 
 def to_inches(doc) -> None:

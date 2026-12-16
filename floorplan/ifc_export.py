@@ -32,6 +32,8 @@ from .model import (
     Door, Plan, Window, clear_area_m2, clear_poly, clear_rect, door_height, elevation, room_type_rules, storey_count, storey_name,
     storey_plan, wall_height, wall_thickness, window_span,
 )
+from .elements.geom import element_voids, geoms, placed
+from .elements.point import grid_lines, grid_ref
 from .furniture import all_kinds, plan_solids
 from .stairs import stair_geoms
 
@@ -96,6 +98,7 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
     door_style = style_for("Door", col["door"])
     glass_style = style_for("Glass", col["glass"])
     n = storey_count(plan)
+    grid = grid_lines(plan, rules)
     for st in range(n):
         sub = storey_plan(plan, st)
         if not sub.rooms:
@@ -192,6 +195,12 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             api.geometry.edit_object_placement(f, product=slab, matrix=_placement("H", 0, 0, E - m3["slab_mm"]), is_si=True)
             api.style.assign_representation_styles(f, shape_representation=rep, styles=[style_for("Slab", col["slab"])])
             api.spatial.assign_container(f, products=[slab], relating_structure=storey)
+            for k2, hole_poly in enumerate(element_voids(plan, rules, st)):  # shafts from the storeys below
+                for pc in polys(hole_poly.intersection(poly)):
+                    x1, y1, x2, y2 = pc.bounds
+                    hole = api.root.create_entity(f, ifc_class="IfcOpeningElement", name=f"Shaft opening {k2 + 1}")
+                    boxed(hole, x2 - x1, m3["slab_mm"] + 20, y2 - y1, 0, _placement("H", x1, y1, E - m3["slab_mm"] - 10), None)
+                    api.feature.add_feature(f, feature=hole, element=slab)
             for g in stair_geoms(plan, rules):
                 if g.storey != st - 1 or not g.footprint.intersects(poly):
                     continue
@@ -246,6 +255,38 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             api.geometry.edit_object_placement(f, product=el, matrix=np.eye(4), is_si=True)
             api.style.assign_representation_styles(f, shape_representation=rep, styles=[style_for(cls, colour or [176, 138, 98])])
             api.spatial.assign_container(f, products=[el], relating_structure=storey)
+
+        # --- elements: each its kind's IFC class, built from its solids (symbols and kinds with ifc 'none' are left out)
+        for g in placed(geoms(plan, rules, st)):
+            info, el = g.info, g.el
+            cls = info["ifc"]
+            if cls == "none" or not g.solids:
+                continue
+            items = []
+            for poly, z0, z1 in g.solids:
+                for pc in polys(poly):
+                    pts = [(x * M, y * M) for x, y in list(pc.exterior.coords)[:-1]]
+                    items.append(builder.extrude(builder.profile(builder.polyline(pts, closed=True)), (z1 - z0) * M,
+                                                 position=(0.0, 0.0, (E + z0) * M)))
+            if not items:
+                continue
+            ref = grid_ref(el, grid) if info["bucket"] == "point" else None
+            elem = api.root.create_entity(f, ifc_class=cls, name=f"{prefix}{info['label']} {el.id}" + (f" ({ref})" if ref else ""))
+            ptype = {"IfcColumn": "COLUMN", "IfcBeam": "BEAM", "IfcRailing": "GUARDRAIL", "IfcShadingDevice": "AWNING",
+                     "IfcSlab": "ROOF" if info.get("z_ref") == "top" else "FLOOR", "IfcWall": "PARAPET" if info.get("z_ref") == "top" else "STANDARD",
+                     "IfcMember": "POST"}.get(cls)
+            if ptype:
+                try:
+                    elem.PredefinedType = ptype
+                except (AttributeError, TypeError, ValueError):
+                    pass
+            rep = builder.get_representation(body, items)
+            api.geometry.assign_representation(f, product=elem, representation=rep)
+            api.geometry.edit_object_placement(f, product=elem, matrix=np.eye(4), is_si=True)
+            api.style.assign_representation_styles(f, shape_representation=rep, styles=[style_for(info["label"], info.get("color") or col.get("column", col["wall"]))])
+            api.spatial.assign_container(f, products=[elem], relating_structure=storey)
+            if el.label:
+                elem.Description = el.label
 
         # --- stairs that start on this storey: IfcStair made of flights and landings
         for g in stair_geoms(plan, rules):

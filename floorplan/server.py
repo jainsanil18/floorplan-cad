@@ -16,7 +16,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from . import elements as EL
 from . import furniture as FU
+from .model import Element
 from .session import PlanSession
 
 INSTRUCTIONS = """\
@@ -53,6 +55,25 @@ sticks through a wall. update_furniture moves, turns (facing) or resizes it; rem
 When a piece isn't in the built-in list (a pooja unit, a swing, a bar, a bunk bed), make it with
 add_furniture_kind: its size, and its 3D shape as boxes and cylinders; look at the picture it returns and
 make it again with the same name to fix it. Then add_furniture places it like any other kind.
+
+Building elements (add_element, kinds as data in five buckets; list_element_kinds shows them):
+- point: columns. at='junctions' puts one at every wall corner, T and cross ('exterior', 'corners'), or x, y;
+  all_storeys=true stacks them. They join the walls on plan, set out the structural grid (1 2 3 west to east,
+  A B C south to north; get_plan gives each column's grid reference) and become IfcColumns.
+- wall: chajja over='W1' (or at='windows' for every window), loft room=..., side=...
+- area: sunken_slab room='Bath' (floor drops 300), raised_platform rect=[x, y, w, d], shaft rect=... (cuts every
+  floor above), roof_slab at='footprint' on the top storey.
+- line: beam at='grid' (between neighbouring columns) or ends=['C1','C4'], parapet at='outline' on the top
+  storey, compound_wall at='plot', railing path=[[x, y], ...].
+- symbol: north_arrow, light_point at='rooms', ceiling_fan, switch_board, socket, tap, floor_trap (plan only).
+validate checks each element against its kind's checks (inside, clear of openings and stairs, overlaps, stacked,
+spacing, in one room, supported, span). Kinds the built-ins don't cover (a 300x600 column, a deep chajja, a
+plinth beam, a custom symbol): define_element_kind, as data.
+
+Drawings beyond the plan: schedule (door, window and element schedules, quantities; csv=true for files);
+add_section(through='Stair') then preview(view='A'); preview/export(view='elevations'). Door and window ids are
+written on the plan to match the schedules. With a plot, the rules' site section (setbacks, max_fsi,
+max_coverage_pct, max_height_mm) is checked, and get_plan returns the FSI and coverage.
 
 More than one storey:
 - add_storey for each floor above the ground floor, then add_room(..., storey=1) etc. Every storey uses
@@ -579,32 +600,54 @@ def add_window(room: Annotated[str, P(ROOM)],
 
 
 @tool("Change a door, window or stair", destructive=True, idempotent=True)
-def update_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W... (window), ST... (stair) or F... (furniture).")],
-                width: Annotated[float | None, P("Doors, windows and stairs: new width, mm.")] = None,
-                position: Annotated[float | None, P("Doors and windows: " + POS01)] = None,
-                side: Annotated[str | None, P("Windows and outside doors: N, S, E or W. Stairs: left or right.")] = None,
-                kind: Annotated[str | None, P("Doors: 'door' or 'opening'.")] = None,
+def update_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W... (window), ST... (stair), F... (furniture) or an element's (C... for columns).")],
+                width: Annotated[float | None, P("Doors, windows and stairs: new width, mm. Elements: width along x (or diameter), mm; 0 = the kind's usual.")] = None,
+                position: Annotated[float | None, P("Doors, windows and wall elements: " + POS01)] = None,
+                side: Annotated[str | None, P("Windows, outside doors and wall elements: N, S, E or W. Stairs: left or right.")] = None,
+                kind: Annotated[str | None, P("Doors: 'door' or 'opening'. Elements: another element kind's id.")] = None,
                 swing_into: Annotated[str | None, P("Doors: the room the leaf opens into.")] = None,
                 hinge: Annotated[str | None, P("Doors: 'start' or 'end'.")] = None,
                 style: Annotated[str | None, P("Doors: single, double, sliding or french. Windows: casement, sliding, fixed, ventilator or french.")] = None,
-                height: Annotated[float | None, P("Doors and windows: height, mm; 0 goes back to the usual.")] = None,
+                height: Annotated[float | None, P("Doors, windows and elements: height, mm; 0 goes back to the usual.")] = None,
                 sill: Annotated[float | None, P("Windows: sill height, mm; -1 goes back to the usual.")] = None,
                 part: Annotated[int | None, P("Windows and outside doors: " + PART)] = None,
                 direction: Annotated[str | None, P("Stairs: the way the first flight climbs, N, S, E or W.")] = None,
                 shape: Annotated[str | None, P("Stairs: U, L or straight.")] = None,
                 tread: Annotated[float | None, P("Stairs: going of each step, mm.")] = None,
                 start: Annotated[float | None, P("Stairs: distance from the room's edge to the first step, mm.")] = None,
-                first_flight: Annotated[int | None, P("Stairs: risers in the first flight.")] = None) -> str:
-    """Change an existing door, window or stair by its id; only the fields given change, and a field that doesn't
-    apply to that item is refused. For furniture use update_furniture, which also moves and turns it. The plan is saved and re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
+                first_flight: Annotated[int | None, P("Stairs: risers in the first flight.")] = None,
+                x: Annotated[float | None, P("Elements: new centre along x, plan mm.")] = None,
+                y: Annotated[float | None, P("Elements: new centre along y, plan mm.")] = None,
+                depth: Annotated[float | None, P("Elements: depth along y, mm; 0 = the kind's usual.")] = None,
+                rotation: Annotated[int | None, P("Elements: 0 or 90 (a quarter turn swaps width and depth).")] = None,
+                storey: Annotated[int | str | None, P("Elements: move it to this storey (index or name).")] = None,
+                label: Annotated[str | None, P("Elements: text drawn beside it instead of its id; '' removes it.")] = None,
+                over: Annotated[str | None, P("Wall elements: the door or window it goes over now.")] = None,
+                room: Annotated[str | None, P("Wall and area elements: their room now ('*': the whole storey).")] = None,
+                length: Annotated[float | None, P("Wall elements: their length, mm; 0 = the usual.")] = None,
+                rect: Annotated[list | None, P("Area elements: [x, y, width, depth] in plan mm.")] = None,
+                to_storey: Annotated[int | str | None, P("Area voids: the highest storey the shaft passes through.")] = None,
+                path: Annotated[list | None, P("Line elements: [[x, y], ...] in plan mm.")] = None,
+                ends: Annotated[list | None, P("Line elements: two element ids it runs between.")] = None) -> str:
+    """Change an existing door, window, stair or element (a column ...) by its id; only the fields given change, and
+    a field that doesn't apply to that item is refused. For furniture use update_furniture, which also moves and
+    turns it. The plan is saved and re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
+    it = S._item(item_id)
+    if isinstance(it, Element):
+        return _j(S.update_item(item_id, x=x, y=y, storey=storey, rotation=rotation, width=width, depth=depth,
+                                height=height, kind=kind, label=label, over=over, room=room, side=side, position=position,
+                                length=length, rect=rect, to_storey=to_storey, path=path, ends=ends))
+    if any(v is not None for v in (x, y, depth, rotation, storey, label, over, room, length, rect, to_storey, path, ends)):
+        raise ValueError(f"{it.id} is not an element: x, y, depth, rotation, storey, label, over, room, length, rect, "
+                         "to_storey, path and ends are for elements")
     return _j(S.update_item(item_id, width=width, position=position, side=side, kind=kind, swing_into=swing_into,
                             hinge=hinge, style=style, height=height, sill=sill, part=part, direction=direction, shape=shape,
                             tread=tread, start=start, first_flight=first_flight))
 
 
-@tool("Delete a door, window, stair or piece", destructive=True)
-def remove_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W... (window), ST... (stair) or F... (furniture).")]) -> str:
-    """Delete one door, window, stair or piece of furniture. To delete a whole room, with everything in it, use
+@tool("Delete a door, window, stair, piece or element", destructive=True)
+def remove_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W... (window), ST... (stair), F... (furniture), an element's (C... for columns, CH... chajjas, B... beams ...) or SEC... (a section).")]) -> str:
+    """Delete one door, window, stair, piece of furniture, element (a column, a beam ...) or section. To delete a whole room, with everything in it, use
     remove_room. The plan is saved and re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
     return _j(S.remove_item(item_id))
 
@@ -713,20 +756,142 @@ def add_furniture_kind(name: Annotated[str, P("The kind's name, e.g. 'pooja unit
                 "next": f"add_furniture(room, kind='{kid}', against=...)"})]
 
 
-@tool("Delete one of the user's furniture kinds", destructive=True)
-def remove_furniture_kind(kind: Annotated[str, P("The kind's id from list_furniture_kinds (one marked own).")],
-                          scope: Annotated[Literal["project", "rules_file"] | None, P("Where it was made: omit for the open project's kinds, 'rules_file' for a shared one.")] = None) -> str:
-    """Delete a furniture kind made with add_furniture_kind; built-in kinds can't be removed. Pieces of that kind
-    already placed stay, drawn as plain blocks. Refused, with a hint, when no such kind is found at that scope."""
+@tool("Delete one of the user's furniture or element kinds", destructive=True)
+def remove_kind(kind: Annotated[str, P("The kind's id, from list_furniture_kinds or list_element_kinds (one marked own).")],
+                scope: Annotated[Literal["project", "rules_file"] | None, P("Where it was made: omit for the open project's kinds, 'rules_file' for a shared one.")] = None) -> str:
+    """Delete a furniture kind (made with add_furniture_kind) or an element kind (made with define_element_kind);
+    built-in kinds can't be removed. Furniture of that kind already placed stays, drawn as plain blocks; elements
+    of that kind drop out of the drawings and validate warns about them until the kind is made again or they are
+    removed. Refused, with a hint, when no such kind is found at that scope."""
     from .rules import reset_rule as _reset
 
-    if kind in FU.KINDS:
+    if kind in FU.KINDS or kind in EL.KINDS:
         raise ValueError("built-in kinds can't be removed")
-    out = _reset(f"furniture_kinds.{kind}", scope=scope)
+    section = "element_kinds" if kind in (S.rules.get("element_kinds") or {}) else "furniture_kinds"
+    out = _reset(f"{section}.{kind}", scope=scope)
     S.refresh_rules()
     if not out.get("reset"):
         raise ValueError(f"no kind {kind!r} of the user's here" + ("" if scope else "; try scope='rules_file'"))
     return _j(out)
+
+
+# ---- building elements: columns and other point elements ---------------------------------------------------
+
+@tool("List all element kinds", read=True)
+def list_element_kinds() -> str:
+    """List every kind add_element accepts, built-in and the user's own, grouped by bucket (point: columns; wall:
+    chajjas, lofts, bands; area: sunken slabs, platforms, shafts, loft and roof slabs; line: beams, parapets,
+    railings, compound walls; symbol: north arrow, light points, fans, switches, sockets, taps, floor traps), each
+    with its label, id tag, sizes in mm, plan style, layer, material slot, IFC class and checks. Also lists the menu of
+    checks a kind can turn on. Use it before define_element_kind, to see whether a kind exists already."""
+    kinds = EL.all_kinds(S.rules)
+    by: dict[str, dict] = {b: {} for b in EL.BUCKETS}
+    for k, v in kinds.items():
+        by[v["bucket"]][k] = {f: x for f, x in v.items() if f not in ("bucket", "custom", "strokes", "circles")} | ({"own": True} if v["custom"] else {})
+    return _j({"buckets": by, "check_menu": EL.CHECKS})
+
+
+@tool("Define a new element kind", destructive=True, idempotent=True)
+def define_element_kind(name: Annotated[str, P("The kind's name, e.g. 'pier', 'RCC column 300x600', 'deep chajja', 'sump'. Its id is the name in lower case with underscores; built-in names are refused.")],
+                        bucket: Annotated[Literal["point", "wall", "area", "line", "symbol"], P("How it is placed: point (one spot: columns, piers), wall (along a wall or over a door or window: chajjas, lofts, bands), area (part of a floor: sunken or raised floors, shafts, loft or roof slabs), line (a run: beams, parapets, railings, compound walls) or symbol (a plan-only mark).")] = "point",
+                        width: Annotated[float | None, P("point: width along x (diameter if round). line: its width. Not for wall, area or symbol.")] = None,
+                        depth: Annotated[float | None, P("point: depth along y. wall: how far it sticks out from the wall face.")] = None,
+                        height: Annotated[float | None, P("point: height (omit: up to the floor above). wall: thickness top to bottom. line: height or beam depth. area slab: thickness.")] = None,
+                        base: Annotated[float, P("Its underside above z_ref, mm: a loft at 2100, a chajja 150 above the head, a parapet 150 above the wall tops.")] = 0,
+                        z_ref: Annotated[Literal["floor", "head", "sill", "soffit", "top"] | None, P("What base is measured from: floor; head or sill of the opening (wall); soffit, hanging under the floor above (line: beams); top of the walls (area: roof slab; line: parapet). Omit for floor.")] = None,
+                        shape: Annotated[Literal["rect", "round"], P("point: its footprint.")] = "rect",
+                        face: Annotated[Literal["outside", "inside"], P("wall: which face of the wall it is on.")] = "outside",
+                        overhang: Annotated[float, P("wall: how far past each side of its door or window it runs, mm.")] = 0,
+                        mode: Annotated[Literal["level", "void", "slab"], P("area: level (drops or raises the floor by offset), void (a hole up through the floors: a shaft) or slab (a slab height thick at base).")] = "level",
+                        offset: Annotated[float, P("area level: how far the floor drops (negative, e.g. -300) or rises (e.g. 450), mm.")] = 0,
+                        style: Annotated[Literal["solid", "rail"], P("line: solid, or rail (posts and a top rail).")] = "solid",
+                        size: Annotated[float | None, P("symbol: how big it is drawn, mm.")] = None,
+                        strokes: Annotated[list | None, P("symbol: polylines [[[u, v], [u, v], ...], ...] in fractions of size, -0.5 to 0.5 from its centre; +v points up the page before it is turned.")] = None,
+                        circles: Annotated[list | None, P("symbol: circles [[u, v, r], ...] in fractions of size.")] = None,
+                        text: Annotated[str, P("symbol: up to 12 characters written above it.")] = "",
+                        label: Annotated[str | None, P("Its name in drawings, schedules and IFC. Omit to use the name.")] = None,
+                        tag: Annotated[str | None, P("1 to 4 letters that start each element's id (C for C1, C2). Not D, W, F, ST or SEC. Omit for the label's first letter.")] = None,
+                        plan_style: Annotated[Literal["solid", "hatch", "outline", "dashed"] | None, P("How it is drawn on plan: solid fill, hatch, outline, or dashed (above the plan's cut, like a chajja or a beam).")] = None,
+                        layer: Annotated[str | None, P("Its CAD layer, e.g. S-COLS, A-CHAJ.")] = None,
+                        material_slot: Annotated[Literal["walls", "floors", "doors", "glass", "stairs", "rails", "slabs", "furniture", "upholstery", "fixtures"], P("Which material slot it takes in 3D (set_finish picks the material for a slot).")] = "walls",
+                        ifc_class: Annotated[Literal["IfcColumn", "IfcBeam", "IfcSlab", "IfcRailing", "IfcWall", "IfcMember", "IfcPlate", "IfcCovering", "IfcShadingDevice", "IfcPile", "IfcFooting", "IfcFurniture", "IfcBuildingElementProxy", "none"] | None, P("Its class in IFC files; 'none' leaves it out. IfcColumn point kinds also set out the structural grid.")] = None,
+                        joins_walls: Annotated[bool, P("point: drawn as one outline with the walls it touches, as columns are.")] = True,
+                        color: Annotated[list | None, P("Its plain 3D colour [r, g, b], used when its material slot has no material.")] = None,
+                        checks: Annotated[dict | None, P("Which checks apply, from the menu list_element_kinds shows, e.g. {\"stacked\": true, \"max_spacing_mm\": 4500}. Omitted checks keep their defaults.")] = None,
+                        scope: Annotated[Literal["project", "rules_file"] | None, P(SCOPE)] = None) -> str:
+    """Define a building element kind the built-in ones don't cover, as data: a 300x600 column, a brick pier, a
+    deep chajja, a sump or a sunken balcony, a mezzanine slab, a plinth beam, a steel railing, a custom plan symbol.
+    The bucket decides how it is placed; the other fields give its size, how it is drawn, its layer, material, IFC
+    class and which checks apply. Then add_element(kind=<id>) places it. It is kept like a rule, so it belongs to the
+    open project unless scope='rules_file'. Defining a kind with an id that exists replaces it, which is how to fix
+    one; elements already placed change with it. Returns the cleaned kind and where it was saved."""
+    from .rules import set_rule as _set
+
+    kid = EL.kind_id(name)
+    if not kid:
+        raise ValueError("give the kind a name, such as 'pier'")
+    if kid in EL.KINDS:
+        raise ValueError(f"{kid!r} is a built-in kind; give yours another name")
+    entry = {"bucket": bucket, "label": label or name, "tag": tag, "plan": plan_style, "layer": layer, "slot": material_slot,
+             "ifc": ifc_class, "checks": checks or {}, "z": base}
+    if color is not None:
+        entry["color"] = color
+    if z_ref:
+        entry["z_ref"] = z_ref
+    if bucket == "point":
+        entry.update(shape=shape, w=width, d=depth or width, h=height, joins_walls=joins_walls)
+    elif bucket == "wall":
+        entry.update(face=face, d=depth, h=height, overhang=overhang)
+    elif bucket == "area":
+        entry.update(mode=mode, offset=offset, h=height if height is not None else (150 if mode == "slab" else 0))
+    elif bucket == "line":
+        entry.update(w=width, h=height, style=style)
+    else:
+        entry.update(size=size, strokes=strokes or [], circles=circles or [], text=text)
+    entry = EL.check_kind({k: v for k, v in entry.items() if v is not None or k == "h"})
+    out = _set(f"element_kinds.{kid}", entry, scope=scope)
+    S.refresh_rules()
+    return _j({"kind": kid, **entry, "saved_to": out["scope"], "next": f"add_element(kind='{kid}', ...)"})
+
+
+AT = ("Place one wherever a helper finds a spot, instead of the element's own position: point: corners (of the "
+      "building's outline), junctions (every wall corner, T and cross) or exterior (junctions on outside walls); "
+      "wall: windows (one over every window) or openings (windows and outside doors); area: footprint (the whole "
+      "storey, for a roof slab); line: outline (round the storey's outer walls, for a parapet), plot (round the "
+      "plot, for a compound wall) or grid (a beam between each pair of neighbouring columns on a grid line); "
+      "symbol: rooms (one at each room's middle).")
+
+
+@tool("Place columns, chajjas, shafts, beams, symbols and other elements")
+def add_element(kind: Annotated[str, P("The element kind's id from list_element_kinds: column, round_column, chajja, loft, sill_band, sunken_slab, raised_platform, shaft, loft_slab, roof_slab, beam, parapet, railing, compound_wall, north_arrow, light_point, ceiling_fan, switch_board, socket, tap, floor_trap, or one of the user's own.")],
+                x: Annotated[float | None, P("point and symbol: the centre along x, plan mm (the building's grid, not a room's).")] = None,
+                y: Annotated[float | None, P("point and symbol: the centre along y, plan mm.")] = None,
+                at: Annotated[Literal["corners", "junctions", "exterior", "windows", "openings", "footprint", "outline", "plot", "grid", "rooms"] | None, P(AT)] = None,
+                over: Annotated[str | None, P("wall: the door or window it goes over or under (W1, D2); it follows the opening.")] = None,
+                room: Annotated[str | None, P("wall: the room whose side it runs along. area: the room whose floor it covers, or '*' for the whole storey.")] = None,
+                side: Annotated[Side | None, P("wall: which side of room.")] = None,
+                position: Annotated[float, P("wall along a room side: where its centre sits, 0..1 from the west or south end.")] = 0.5,
+                length: Annotated[float | None, P("wall: its length, mm. Omit: the opening plus the kind's overhang each side, or the whole side.")] = None,
+                rect: Annotated[list | None, P("area: [x, y, width, depth] in plan mm, instead of a whole room.")] = None,
+                to_storey: Annotated[int | str | None, P("area void (a shaft): the highest storey it passes through. Omit: the top one.")] = None,
+                path: Annotated[list | None, P("line: [[x, y], [x, y], ...] in plan mm, along the run's centre.")] = None,
+                ends: Annotated[list | None, P("line: two element ids it runs between, e.g. ['C1', 'C4'] for a beam; it follows them when they move.")] = None,
+                storey: Annotated[int | str | None, P("Which storey (index or name). Omit for the ground floor.")] = None,
+                all_storeys: Annotated[bool, P("Place it on every storey at once (with at, using each storey's own spots).")] = False,
+                rotation: Annotated[int, P("point: 0 or 90 (a quarter turn swaps width and depth). symbol: degrees anticlockwise.")] = 0,
+                width: Annotated[float | None, P("Width, mm: a column's along x, a line's width, a symbol's size. Omit for the kind's usual.")] = None,
+                depth: Annotated[float | None, P("Depth, mm: a column's along y, a wall element's projection. Omit for the kind's usual.")] = None,
+                height: Annotated[float | None, P("Height or thickness, mm; for a level area, its own offset (-300, 450). Omit for the kind's usual.")] = None,
+                label: Annotated[str, P("Optional text drawn beside it instead of its id.")] = "") -> str:
+    """Place building elements of any kind: columns, piers (point); chajjas over windows, lofts, bands (wall);
+    sunken toilets, raised platforms, shafts, loft and roof slabs (area); beams, parapets, railings, compound walls
+    (line); north arrow, light points, fans, switches, sockets, taps, floor traps (symbol). Give the element's own
+    position, or at= for a helper that places one at every spot it finds; all_storeys repeats it on every floor.
+    Spots that already hold one of this kind are skipped. Each shows in the plan and DXF on its kind's layer, in 3D
+    and IFC (symbols: plan only), and in schedule. Change one with update_item, delete it with remove_item. Returns
+    the ids added, their placement, any problem placing them, and the rule check; the plan is saved."""
+    return _j(S.add_element(kind, x, y, at, storey, all_storeys, rotation, width, depth, height, label, over, room, side,
+                            position, length, rect, to_storey, path, ends))
 
 
 @tool("Check the plan against the rules", read=True)
@@ -739,24 +904,56 @@ def validate() -> str:
     return _j(S.check())
 
 
+VIEW = ("What to draw: plan (the floor plans), elevations (all four sides), south, north, east or west (one side, "
+        "seen from outside), sections (every section added with add_section), a section's letter (A), or several "
+        "of these joined by commas ('south,A').")
+
+
 @tool("Preview the 2D drawing", idempotent=True)
-def preview(dpi: Annotated[int, P("Picture resolution; 110 is usually enough, higher for small details.")] = 110) -> list:
-    """Draw the open plan as the DXF will look and return the picture, to check your work by eye. It is also saved
-    as <name>.png in the plans folder. Works with rule errors and reports their count. For the 3D model use
-    preview_3d; to write the CAD file use export."""
-    path = S.preview(dpi=dpi)
+def preview(dpi: Annotated[int, P("Picture resolution; 110 is usually enough, higher for small details.")] = 110,
+            view: Annotated[str, P(VIEW)] = "plan") -> list:
+    """Draw the open plan as the DXF will look and return the picture, to check your work by eye: the plans, or its
+    elevations and sections (view=). It is also saved as a PNG in the plans folder. Works with rule errors and
+    reports their count. For the 3D model use preview_3d; to write the CAD file use export."""
+    path = S.preview(dpi=dpi, view=view)
     s = S.check()
     return [Image(path=str(path)), f"Preview saved to {path}. {s['error_count']} errors, {s['warning_count']} warnings."]
+
+
+@tool("Add a section line")
+def add_section(x: Annotated[float | None, P("Cut along this x (mm): a north-south cut, looking E or W.")] = None,
+                y: Annotated[float | None, P("Cut along this y (mm): an east-west cut, looking N or S.")] = None,
+                look: Annotated[Literal["N", "S", "E", "W"] | None, P("Which way it looks. Omit: N for a y cut, E for an x cut.")] = None,
+                through: Annotated[str | None, P("Instead of x or y: cut through the middle of this room (east-west, or north-south if look is E or W). Through the staircase shows the stair.")] = None) -> str:
+    """Add a section through the whole building along a straight line, labelled with the next free letter (A, B ...).
+    It is marked on every plan (bubbles with arrows on layer A-ANNO-SECT), and preview(view='A') or
+    export(view='sections') draws it: what the line cuts (walls, slabs, columns, beams, stair) filled, what lies
+    beyond it seen as in an elevation, with floor levels. Remove it with remove_item(its id). Returns its id, letter
+    and line."""
+    return _j(S.add_section(x, y, look, through))
+
+
+@tool("Schedules and quantities", idempotent=True)
+def schedule(tables: Annotated[list[Literal["doors", "windows", "elements", "quantities"]] | None, P("Which tables: doors, windows, elements (columns, chajjas, beams, shafts ... with size and place), quantities (areas, wall lengths and volumes, slabs, openings, and each element kind's count, length, area and volume). Omit for all four.")] = None,
+             csv: Annotated[bool, P("Also write each table as <name>-<table>.csv in the plans folder, for a spreadsheet. Files already there are replaced.")] = False) -> str:
+    """Work out the open plan's schedules and quantities: the door and window schedules an architect hands to the
+    joiner (id, where, type, sizes, area), the element schedule, and a rough bill of quantities (carpet and built-up
+    areas, wall lengths on centrelines, walling volume net of openings, slab volumes, glazing, and each element
+    kind's totals). The ids match the tags on the drawing (drawing.opening_tags). Set rule drawing.schedules to true
+    to draw the door and window tables in the DXF too. Returns the tables as columns and rows, and any CSV files."""
+    return _j(S.schedule(tables, csv))
 
 
 @tool("Export the drawing (DXF or DWG)", destructive=True, idempotent=True)
 def export(path: Annotated[str | None, P("Where to write it (relative paths are in the plans folder). Omit for <name>.dxf or .dwg in the plans folder.")] = None,
            format: Annotated[Literal["dxf", "dwg"], P("dxf: opens in AutoCAD and any CAD program. dwg: needs the ODA File Converter installed.")] = "dxf",
-           force: Annotated[bool, P("Write it even with rule errors. Tell the user when you do.")] = False) -> str:
-    """Write the open plan as a 2D CAD drawing, with walls, doors, windows, labels, dimensions and furniture on the
-    layers the rules name. A file already at that path is replaced. While rule errors remain it writes nothing and
-    returns the errors, unless force=true. Returns the file written and any warnings."""
-    return _j(S.export(path, format, force))
+           force: Annotated[bool, P("Write it even with rule errors. Tell the user when you do.")] = False,
+           view: Annotated[str, P(VIEW + " Elevations and sections are DXF only, written to <name>-<view>.dxf.")] = "plan") -> str:
+    """Write the open plan as a 2D CAD drawing: the plans (walls, doors, windows, labels, dimensions, furniture,
+    elements, grid, section marks) on the layers the rules name, or its elevations or sections (view=). A file
+    already at that path is replaced. While rule errors remain it writes nothing and returns the errors, unless
+    force=true. Returns the file written and any warnings."""
+    return _j(S.export(path, format, force, view))
 
 
 @tool("Preview the 3D model", idempotent=True)

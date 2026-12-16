@@ -37,8 +37,8 @@ Claude ──MCP tool calls──▶ floorplan-mcp
 
 `get_rules` · `new_plan` · `open_plan` · `import_dxf` · `save_plan` · `get_plan` · `add_storey` · `add_room` · `add_stair` ·
 `update_room` · `extend_room` · `remove_room_part` · `remove_room` · `add_door` · `add_window` · `add_furniture` ·
-`update_furniture` · `list_furniture_kinds` · `add_furniture_kind` · `remove_furniture_kind` · `update_item` ·
-`remove_item` · `validate` · `preview` ·
+`update_furniture` · `list_furniture_kinds` · `add_furniture_kind` · `list_element_kinds` · `define_element_kind` ·
+`add_element` · `remove_kind` · `update_item` · `remove_item` · `add_section` · `schedule` · `validate` · `preview` ·
 `export` · `preview_3d` · `export_3d` · `open_3d` · `open_studio` · `list_files` · `view_file` · `set_rule` ·
 `reset_rule` · `save_rules_file` · `list_materials` · `set_finish` · `add_material` · `update_material` ·
 `delete_material`
@@ -136,6 +136,110 @@ and it designs one with `add_furniture_kind`: a size, plus boxes and cylinders f
 for its plan symbol. It looks at a picture of the piece before placing it. The kind is saved in the
 rules (the project's own, or a rules file to share it), so `add_furniture` can place it in any room.
 `remove_item` deletes it, and renaming or removing a room takes its furniture along.
+
+## Columns and the structural grid
+
+`add_element(kind="column", at="junctions")` puts a column at every point where walls meet: a corner, a T or a
+cross. `at="exterior"` takes only the outside walls, `at="corners"` only the building's corners, and `x, y` places
+one anywhere. `all_storeys=true` stacks them on every floor.
+
+- **On plan and in the DXF:** columns join the walls' outline, with a solid fill on their own layer (`S-COLS`) and
+  their id beside them. The structural grid is drawn through them on `S-GRID`: 1, 2, 3 west to east, A, B, C south
+  to north. It isn't stored; it always follows the columns.
+- **In 3D:** each column rises from the floor to the floor above, in the walls' material.
+- **In IFC:** each becomes an `IfcColumn`, named with its grid reference (Column C4 (B-2)).
+- **Checks:** a column must stand inside the building and clear of doors, windows and stairs, and must not overlap
+  another. On an upper floor, validate warns when no column stands underneath (a floating column needs a transfer
+  beam), when neighbours on a grid line are further apart than the kind allows (5000 mm for the built-in column),
+  and when furniture stands in one.
+
+**Element kinds are data.** The built-in kinds are a 230 x 450 `column` and a 300 `round_column`.
+`define_element_kind` makes more during a chat, such as a 300 x 600 RCC column, a brick pier or a round pillar:
+
+- its size and shape, and its height and base (omit both for a column);
+- how it is drawn: solid, hatch, outline or dashed;
+- its CAD layer, material slot and IFC class;
+- which checks apply, from a fixed menu.
+
+Kinds are kept like rules: in the project, or in a rules file a whole office shares. `remove_kind` deletes one.
+`update_item` moves, turns (`rotation=90`) or resizes a column, and `remove_item` deletes it.
+
+## Building elements: five buckets
+
+Columns are one of five buckets of building elements. A bucket says how an element is placed; its kind says what
+it is. Every bucket comes with built-in kinds, and `define_element_kind` adds your own during a chat, as data.
+
+| Bucket | Placed by | Built-in kinds | Helpers (`at=`) |
+| --- | --- | --- | --- |
+| point | `x, y` | `column`, `round_column` | `junctions`, `exterior`, `corners` |
+| wall | `over` a door or window, or `room` + `side` | `chajja` (sunshade over the head), `loft` (inside, at 2100), `sill_band` | `windows`, `openings` |
+| area | `room` (or `'*'`, the whole storey) or `rect` | `sunken_slab` (-300), `raised_platform` (+450), `shaft` (a hole up through the floors), `loft_slab`, `roof_slab` | `footprint` |
+| line | `path` or `ends` (two element ids, such as columns) | `beam`, `parapet`, `railing`, `compound_wall` | `outline`, `plot`, `grid` (a beam between neighbouring columns) |
+| symbol | `x, y` (plan only) | `north_arrow`, `light_point`, `ceiling_fan`, `switch_board`, `socket`, `tap`, `floor_trap` | `rooms` |
+
+- **On plan:** each element goes on its kind's layer: solid, hatched, outlined, or dashed when it's above the cut
+  (chajjas, beams, lofts). A sunken or raised floor gets its level (FFL -300), and a shaft gets a cross.
+- **In 3D:** each element is built at its height (a chajja 150 above the window head, a beam hanging under the
+  slab, a parapet on the roof). A sunken floor drops, and a shaft cuts every floor it passes through.
+- **In IFC:** each element gets its kind's class: `IfcBeam`, `IfcSlab` (ROOF or FLOOR), `IfcShadingDevice`,
+  `IfcRailing`, `IfcWall`, `IfcMember` and so on. A shaft becomes an `IfcOpeningElement` in each slab it cuts.
+- **Checks:** a kind turns on checks from a fixed menu:
+  - inside the building;
+  - clear of openings, the stair and furniture;
+  - no overlap;
+  - stacked over the floor below;
+  - within its spacing;
+  - inside one room;
+  - supported at both ends (beams);
+  - within its span.
+
+  An element that can't be placed, such as a chajja over a window that's gone, is an error that names it.
+
+## Schedules and quantities
+
+`schedule` returns four tables, and `csv=true` also writes each one as a CSV file:
+
+- **doors:** id, storey, the rooms it joins, type, width, height;
+- **windows:** id, room, side, style, width, height, sill, glazed area;
+- **elements:** every column, chajja, beam and shaft, with its size, place and volume;
+- **quantities:** a first bill of quantities:
+  - carpet and built-up areas;
+  - wall lengths on centrelines;
+  - walling volume, less the openings;
+  - floor slabs, less the stair and shaft holes;
+  - glazing;
+  - each element kind's count, length, area and volume.
+
+On the plan, each door and window has its id beside it (D1, W2), matching the schedules.
+`drawing.opening_tags: false` turns the ids off. `drawing.schedules: true` draws the door and window schedules as
+tables beside the plans.
+
+## Elevations and sections
+
+`preview(view="elevations")` and `export(view="elevations")` draw all four sides; `view="south"` draws one.
+`add_section(through="Stair")` (or `x=` / `y=` with `look=`) adds a section line. It's marked on every plan with
+lettered bubbles and arrows, and `view="A"` or `view="sections"` draws it. Both are worked out from the 3D model, so
+they always match it:
+
+- **Elevations:** the faces that face you, with what's behind them hidden.
+- **Sections:** the same, beyond the cut line. Walls, slabs, columns, beams and the stair that the line cuts are
+  filled.
+
+Both carry a ground line, floor levels (FFL +3.150) and a title. Each export is a DXF of its own
+(`<name>-elevations.dxf`).
+
+## Site rules: setbacks, FSI, coverage, height
+
+With a plot (`new_plan` with plot sizes), the rules' `site` section checks the building against bye-law limits:
+
+- `front`: which side faces the road;
+- `setbacks_mm`: front, rear, left and right, as seen from the road;
+- `max_fsi`: the built-up area of every storey over the plot area (also called FAR);
+- `max_coverage_pct`: the ground floor's built-up area over the plot area, as a percentage;
+- `max_height_mm`: to the highest point, parapets included.
+
+Breaking a limit is an error that says by how much. The setbacks are drawn as a dashed buildable area. The ground
+floor's title block shows the plot area, FSI, coverage and height, and `get_plan` returns them.
 
 ## Storeys and stairs
 
@@ -473,12 +577,20 @@ uv run floorplan rules            # print the rules in force
 * Stairs are rectangular-stepped U, L or straight with flat treads: no winders, spirals, nosings or
   stringers, and the step solids run down to the floor (no open risers). A stair fills its room
   from one end; it can't sit in a corner of a bigger room.
-* Every storey must sit within the same grid; there are no roofs, parapets or split levels.
+* Every storey must sit within the same grid. Roofs are flat slabs (`roof_slab`); there are no pitched roofs or
+  split levels beyond sunken or raised parts of a floor.
 * Furniture is rectangular blocks, cylinders and simple shapes, not detailed models; an imported piece with
   an irregular outline (an L-shaped sofa) is one solid of that outline at the kind's height.
 * 3D doors are shown open at 90° (like the plan symbol), sliding doors closed. Windows have a sill bar
   and a mullion, not a full frame. Door frames and window sills aren't modelled.
 * Dimensions are centreline grid chains on the south and west sides only.
+* Columns sit centred on the point they're given (the helpers use wall centrelines), not flush with a wall face,
+  and they aren't dimensioned. Elements aren't dimensioned either. Room areas don't subtract columns, and the
+  walling quantity doesn't subtract columns or beams inside the walls.
+* Elevations and sections are line drawings worked out from the 3D model: no shadows, materials or hatching on
+  the faces, and furniture is left out. A section is a straight line along x or y, and an elevation leaves out
+  site works more than 1.5 m outside the building, such as a compound wall.
+* The quantities are a first estimate for a quantity surveyor to check, not a priced bill.
 * Labels in very small rooms can overlap a door swing.
 * The IFC passes ifcopenshell's schema validation and its geometry builds, but has not been opened
   in Revit or ArchiCAD yet.

@@ -18,9 +18,10 @@ from shapely.ops import unary_union
 from . import materials as MAT
 from .geometry2d import door_leaves, polys, sliding_panels, wall_geometry
 from .model import (
-    Door, Plan, Window, clear_area_m2, clear_rect, door_height, elevation, room_type_rules, storey_count, storey_name, storey_plan,
-    wall_height, window_span,
+    Door, Plan, Window, clear_area_m2, clear_rect, door_height, elevation, room_type_rules, storey_count, storey_name,
+    storey_plan, wall_height, window_span,
 )
+from .elements.geom import geoms, joined, levels, placed
 from .furniture import plan_solids
 from .stairs import openings_above, stair_geoms
 
@@ -36,7 +37,7 @@ NEWEL_MM = 70
 class Part:
     name: str
     kind: str  # wall, wall_cut, floor, slab, door, glass, stair, rail (stair handrail), guard (round a stairwell),
-    #            furniture, upholstery, fixture, plant
+    #            furniture, upholstery, fixture, plant, column (point elements)
     mesh: trimesh.Trimesh
     rgba: tuple[int, int, int, int]
     room: str | None = None
@@ -204,23 +205,34 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         H = wall_height(plan, rules, s)
         pre = f"{storey_name(plan, s)}: " if n > 1 else ""
 
-        def add(name, kind, mesh, color, room=None, rtype=None, _s=s, _pre=pre):
+        def add(name, kind, mesh, color, room=None, rtype=None, _s=s, _pre=pre, slot=None):
             if mesh is not None and len(mesh.faces):
-                mid = MAT.finish(rules, SLOT[kind], rtype) if kind in SLOT else None
+                slot = slot or SLOT.get(kind)
+                mid = MAT.finish(rules, slot, rtype) if slot else None
                 parts.append(Part(_pre + name, kind, mesh, MAT.rgba(rules, mid) if mid else rgba(color), room, _s, mid))
 
         geo = wall_geometry(sub, rules)
         holes = openings_above(plan, rules, s)
         void = unary_union(holes) if holes else None
+        gs = placed(geoms(plan, rules, s))  # columns, chajjas, shafts, beams ... of this storey
+        cols = joined(gs)
+        lv = levels(gs)
+        sunk = unary_union([reg for reg, off in lv if off < 0]) if any(off < 0 for _, off in lv) else None
         foot = unary_union([r.poly() for r in sub.rooms]).buffer(ext / 2, join_style="mitre")
-        add("slab", "slab", prism(foot.difference(void) if void is not None else foot, E - slab, min(E, cut)), col["slab"])
+        if void is not None:
+            foot = foot.difference(void)
+        add("slab", "slab", prism(foot.difference(sunk) if sunk is not None else foot, E - slab, min(E, cut)), col["slab"])
+        for reg, off in lv:  # a sunken floor: its slab dropped by the offset
+            if off < 0:
+                add("sunken slab", "slab", prism(reg, E + off - slab, min(E + off, cut)), col["slab"])
         storeys.append({"index": s, "name": storey_name(plan, s), "elevation": E, "wall_height": H, "cut": geo.cut, "solid": geo.solid})
         if cut <= E:
             break
         top = min(H, cut - E)  # wall top above this floor
 
         # --- walls: full-height pieces between openings, plus the bits below sills and above heads
-        wall_meshes = [prism(geo.cut, E, E + top)]
+        # (less the columns, which are their own parts: no two faces in the same place)
+        wall_meshes = [prism(geo.cut.difference(cols) if cols is not None else geo.cut, E, E + top)]
         for o in geo.openings:
             gap = geo.opening_box(o, extra=2)
             if isinstance(o.item, Window):  # each window its own sill and head
@@ -238,11 +250,20 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
             add("wall tops", "wall_cut", walls.submesh([np.where(up)[0]], append=True), col["wall_cut"])
 
         # --- floors
+        lv_all = unary_union([reg for reg, _ in lv]) if lv else None
         for r in sub.rooms:
             fill = room_type_rules(rules, r.type).get("fill", [230, 230, 230])
             area = r.poly().difference(geo.solid)
             if void is not None:
                 area = area.difference(void)
+            if cols is not None:
+                area = area.difference(cols)
+            if lv_all is not None:  # a sunken or raised part: its floor at its own level
+                for reg, off in lv:
+                    part = area.intersection(reg)
+                    if not part.is_empty:
+                        add(f"floor: {r.name} ({'+' if off > 0 else ''}{off:.0f})", "floor", prism(part, E + off, E + off + FLOOR_MM), fill, r.name, r.type)
+                area = area.difference(lv_all)
             add(f"floor: {r.name}", "floor", prism(area, E, E + FLOOR_MM), fill, r.name, r.type)
             x1, y1, x2, y2 = clear_rect(plan, r, rules)
             rooms.append({"name": r.name, "type": r.type, "area_m2": round(clear_area_m2(plan, r, rules), 2),
@@ -279,6 +300,29 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
                 bars = window_frame(o, t, z0, z1)
                 if bars:  # one part per window frame, to keep the files small
                     add(f"window {o.id} frame", "frame", trimesh.util.concatenate(bars), col.get("rail", [70, 70, 70]))
+
+        # --- elements: columns, chajjas, lofts, platforms, slabs, beams, parapets, railings (symbols are plan only).
+        # Cut like the walls; a cut face is dark like the walls' tops.
+        for g in gs:
+            info = g.info
+            kind = "column" if info["bucket"] == "point" else "rail" if info.get("style") == "rail" else "element"
+            color = info.get("color") or col.get("column" if kind == "column" else kind, col["wall"])
+            name = f"{info['label'].lower()} {g.el.id}"
+            meshes, caps = [], []
+            for poly, z0, z1 in g.solids:
+                lo, hi = E + z0, min(E + z1, cut)
+                mesh = prism(poly, lo, hi) if hi > lo else None
+                if mesh is None:
+                    continue
+                if E + z1 > cut and kind != "rail":
+                    up = (mesh.face_normals[:, 2] > 0.9) & (np.abs(mesh.triangles_center[:, 2] - hi) < 1)
+                    caps.append(mesh.submesh([np.where(up)[0]], append=True))
+                    mesh = mesh.submesh([np.where(~up)[0]], append=True)
+                meshes.append(mesh)
+            if meshes:
+                add(name, kind, trimesh.util.concatenate(meshes), color, slot=info["slot"])
+            if caps:
+                add(name + " cut", "wall_cut", trimesh.util.concatenate(caps), col["wall_cut"])
 
         # --- furniture and fixtures, standing on the floor finish; cut like the walls
         for f in sub.furniture:

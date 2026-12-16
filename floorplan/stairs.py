@@ -242,8 +242,10 @@ def blocked_areas(plan: Plan, rules: dict, storey: int) -> list[Polygon]:
 
 
 def openings_above(plan: Plan, rules: dict, storey: int) -> list[Polygon]:
-    """Holes in this storey's floor for stairs coming up from the storey below."""
-    return [g.footprint for g in stair_geoms(plan, rules) if g.storey == storey - 1]
+    """Holes in this storey's floor for stairs coming up from the storey below, and for shafts from below."""
+    from .elements.geom import element_voids  # here, not at the top: elements' checks import this module
+
+    return [g.footprint for g in stair_geoms(plan, rules) if g.storey == storey - 1] + element_voids(plan, rules, storey)
 
 
 # ---- reading a stair from a drawing ----------------------------------------------------------------

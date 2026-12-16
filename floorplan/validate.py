@@ -31,6 +31,8 @@ from .model import (
     wall_thickness,
     window_span,
 )
+from .elements.checks import element_issues
+from .site import site_issues
 from .stairs import blocked_areas, stair_geom
 
 
@@ -66,6 +68,8 @@ def validate(plan: Plan, rules: dict) -> list[Issue]:
                 i.where = f"{storey_name(plan, s)}: {i.where}"
             issues.append(i)
     issues += _building_issues(plan, rules)
+    issues += [Issue(*i) for i in element_issues(plan, rules)]
+    issues += [Issue(*i) for i in site_issues(plan, rules)]
     return issues
 
 

@@ -8,6 +8,7 @@ import webbrowser
 from pathlib import Path
 
 import yaml
+from shapely.geometry import Point
 
 from .export import export_dwg, export_dxf, render_png
 from .ifc_export import export_ifc
@@ -15,10 +16,12 @@ from .model3d import build_model3d
 from .render3d import VIEWS, export_glb
 from .render3d import render_png as render_png_3d
 from .viewer import export_html
+from . import elements as EL
+from .site import summary as site_summary
 from . import furniture as FU
 from .model import (
-    DOOR_STYLES, OUTSIDE, SIDES, WINDOW_STYLES, Door, Furniture, Plan, Room, Stair, Storey, Window, clear_area_m2, clear_size,
-    door_height, elevation, floor_to_floor, storey_count, storey_name, window_span,
+    DOOR_STYLES, OUTSIDE, SIDES, WINDOW_STYLES, Door, Element, Furniture, Plan, Room, Section, Stair, Storey, Window, clear_area_m2, clear_size,
+    clear_poly, door_height, elevation, floor_to_floor, storey_count, storey_name, storey_plan, window_span,
 )
 from .stairs import SHAPES, stair_geom
 from .paths import default_workdir  # noqa: F401 - default_workdir is re-exported
@@ -129,6 +132,7 @@ class PlanSession:
 
     def describe(self) -> dict:
         p, R = self.plan, self.rules
+        grid = EL.grid_lines(p, R)
         rooms = []
         for r in p.rooms:
             w, d = clear_size(p, r, R)
@@ -149,6 +153,11 @@ class PlanSession:
                          "floor_to_floor_mm": floor_to_floor(p, R, i)} for i in range(storey_count(p))],
             "stairs": [self._stair_summary(st) for st in p.stairs],
             "furniture": [self._furniture_summary(f) for f in p.furniture],
+            **({"site": site} if (site := site_summary(p, R)) else {}),
+            **({"sections": [{"id": c.id, "label": c.label, **({"x": c.x} if c.x is not None else {"y": c.y}), "look": c.look}
+                             for c in p.sections]} if p.sections else {}),
+            **({"elements": [self._element_summary(e, grid) for e in p.elements],
+                "grid": {"numbers_x": dict(grid["x"]), "letters_y": dict(grid["y"])}} if p.elements else {}),
             "plan_ok": s["ok"], "errors": s["error_count"], "warnings": s["warning_count"],
             "file": str(self.path) if self.path else None,
         }
@@ -430,14 +439,245 @@ class PlanSession:
         out["furniture"] = self._furniture_summary(f)
         return out
 
-    def _item(self, item_id: str) -> Door | Window | Stair | Furniture:
-        for it in [*self.plan.doors, *self.plan.windows, *self.plan.stairs, *self.plan.furniture]:
+    # ---- elements (columns, piers ...) ---------------------------------------------
+    def _element_summary(self, e: Element, grid: dict | None = None) -> dict:
+        try:
+            info = EL.kind_info(e.kind, self.rules)
+        except ValueError:
+            return {"id": e.id, "kind": e.kind, "storey": storey_name(self.plan, e.storey), "missing_kind": True}
+        b = info["bucket"]
+        out = {"id": e.id, "kind": e.kind, "bucket": b, "storey": storey_name(self.plan, e.storey)}
+        if b in ("point", "symbol"):
+            out["centre_mm"] = [e.x, e.y]
+        if b == "point":
+            w, d = EL.size(e, info)
+            out["size_mm"] = [w, d] if info["shape"] == "rect" else {"diameter": w}
+            ref = EL.grid_ref(e, grid if grid is not None else EL.grid_lines(self.plan, self.rules))
+            if ref:
+                out["grid"] = ref
+        if b == "wall":
+            out.update({"over": e.over} if e.over else {"room": e.room, "side": e.side, "position": e.position})
+        if b == "area":
+            out.update({"rect": e.rect} if e.rect else {"room": e.room})
+            if info["mode"] == "void":
+                out["up_to_storey"] = e.to_storey
+        if b == "line":
+            out.update({"ends": e.ends} if e.ends else {"path": e.path})
+        g = next((g for g in EL.geoms(self.plan, self.rules, e.storey) if g.el is e), None) if 0 <= e.storey < storey_count(self.plan) else None
+        if g is not None and g.problem:
+            out["problem"] = g.problem
+        elif g is not None and b in ("wall", "line"):
+            out["length_mm"] = round(g.length)
+        elif g is not None and b == "area" and g.poly is not None:
+            out["area_m2"] = round(g.poly.area / 1e6, 2)
+        for k in ("h", "label"):
+            if getattr(e, k):
+                out[{"h": "height_mm"}.get(k, k)] = getattr(e, k)
+        return out
+
+    def _targets(self, info: dict, sub, s: int, at: str) -> list[dict]:
+        """What a placement helper (at=...) gives, as the fields of each element to add on storey s."""
+        b = info["bucket"]
+        modes = {"point": ("corners", "junctions", "exterior"), "wall": ("windows", "openings"), "area": ("footprint",),
+                 "line": ("outline", "plot", "grid"), "symbol": ("rooms",)}[b]
+        if at not in modes:
+            raise ValueError(f"for a {b} element, at is one of {', '.join(modes)}")
+        if b == "point":  # not in a doorway or window, nor on a stair: those spots are skipped and counted
+            from .geometry2d import wall_geometry
+            from .stairs import stair_geoms
+            geo = wall_geometry(sub, self.rules)
+            blocked = [geo.opening_box(o) for o in geo.openings]
+            blocked += [g.footprint for g in stair_geoms(self.plan, self.rules) if g.storey in (s, s - 1)]
+            out = []
+            for x, y in EL.place_points(sub, at):
+                probe = EL.footprint(Element("", "", x, y), info)
+                if any(probe.intersection(q).area > 1 for q in blocked):
+                    self._blocked += 1
+                    continue
+                out.append({"x": x, "y": y})
+            return out
+        if b == "wall":
+            ids = [w.id for w in sub.windows] + ([d.id for d in sub.doors if d.room_b.lower() == OUTSIDE] if at == "openings" else [])
+            return [{"over": i} for i in ids]
+        if b == "area":
+            return [{"room": "*"}]
+        if b == "symbol":
+            out = []
+            for r in sub.rooms:  # the middle of the room, moved up clear of its name label
+                cp = clear_poly(sub, r, self.rules)
+                c = cp.representative_point()
+                x1, y1, x2, y2 = cp.bounds
+                up = min((y2 - y1) * 0.3, 1200)
+                y = c.y + up if cp.contains(Point(c.x, c.y + up)) else c.y
+                out.append({"x": round(c.x, 1), "y": round(y, 1)})
+            return out
+        if at == "plot":
+            if s != 0 or not (self.plan.plot_w and self.plan.plot_h):
+                raise ValueError("along the plot needs a plot (new_plan with plot sizes) and the ground storey")
+            w, h = self.plan.plot_w, self.plan.plot_h
+            return [{"path": [[0, 0], [w, 0], [w, h], [0, h], [0, 0]]}]
+        if at == "outline":
+            from shapely.ops import unary_union
+            shape = unary_union([r.poly() for r in sub.rooms]).buffer(0)
+            rings = [g.exterior for g in getattr(shape, "geoms", [shape])]
+            return [{"path": [[round(x, 1), round(y, 1)] for x, y in ring.coords]} for ring in rings]
+        # grid: a beam between each pair of neighbouring columns along a grid line, on this storey
+        kinds = EL.all_kinds(self.rules)
+        cols = [e for e in self.plan.elements if e.storey == s and e.kind in kinds and kinds[e.kind]["bucket"] == "point"]
+        out = []
+        for axis, other in (("x", "y"), ("y", "x")):
+            rows: dict[float, list] = {}
+            for e in cols:
+                key = next((k for k in rows if abs(k - getattr(e, other)) <= EL.point.GRID_TOL), getattr(e, other))
+                rows.setdefault(key, []).append(e)
+            for row in rows.values():
+                row.sort(key=lambda e: getattr(e, axis))
+                out += [{"ends": [a.id, z.id]} for a, z in zip(row, row[1:])]
+        if not out:
+            raise ValueError("no two columns share a grid line on this storey; place columns first (add_element kind='column')")
+        return out
+
+    def add_element(self, kind: str, x: float | None = None, y: float | None = None, at: str | None = None,
+                    storey: int | str | None = None, all_storeys: bool = False, rotation: int = 0,
+                    width: float | None = None, depth: float | None = None, height: float | None = None,
+                    label: str = "", over: str | None = None, room: str | None = None, side: str | None = None,
+                    position: float = 0.5, length: float | None = None, rect: list | None = None,
+                    to_storey: int | str | None = None, path: list | None = None, ends: list | None = None) -> dict:
+        """Place elements of a kind: by its own fields (x, y / over or room + side / room or rect / path or ends),
+        or one per point a helper finds (at=...). all_storeys repeats it on every storey. An element that already
+        stands where a new one would go is skipped, so running a helper twice adds nothing."""
+        info = EL.kind_info(kind, self.rules)
+        b = info["bucket"]
+        rotation = int(rotation or 0)
+        if b == "point" and rotation % 90:
+            raise ValueError("rotation is 0 or 90 (a quarter turn swaps its width and depth)")
+        for v, what in ((width, "width"), (depth, "depth"), (length, "length")):
+            if v is not None and not 10 <= float(v) <= 100000:
+                raise ValueError(f"{what} must be between 10 and 100000 mm")
+        if height is not None and not -3000 <= float(height) <= 30000:
+            raise ValueError("height must be between -3000 and 30000 mm")
+        own = {"point": dict(x=x, y=y), "symbol": dict(x=x, y=y), "wall": dict(over=over, room=room, side=side),
+               "area": dict(room=room, rect=rect), "line": dict(path=path, ends=ends)}[b]
+        given = {k: v for k, v in own.items() if v is not None}
+        if at is None:
+            need = {"point": "x and y", "symbol": "x and y", "wall": "over (a door or window id) or room and side",
+                    "area": "room (or '*') or rect [x, y, w, h]", "line": "path [[x, y], ...] or ends [id, id]"}[b]
+            if b in ("point", "symbol") and len(given) != 2:
+                raise ValueError("give both x and y (the centre, mm), or at= to place them for you")
+            if not given:
+                raise ValueError(f"a {b} element needs {need}, or at= to place them for you")
+            if b == "wall" and not over and not (room and side):
+                raise ValueError("a wall element needs over (a door or window id), or room and side")
+            if b == "wall" and side and side.upper() not in SIDES:
+                raise ValueError("side is N, S, E or W")
+            if b == "line" and path is not None and (not isinstance(path, list) or len(path) < 2):
+                raise ValueError("path is at least two points [[x, y], [x, y], ...]")
+            if b == "line" and ends is not None and (not isinstance(ends, list) or len(ends) != 2):
+                raise ValueError("ends is two element ids, e.g. ['C1', 'C4']")
+            if b == "area" and rect is not None and (not isinstance(rect, list) or len(rect) != 4):
+                raise ValueError("rect is [x, y, width, depth] in plan mm")
+        elif given:
+            raise ValueError("give at= or the element's own position fields, not both")
+        storeys = range(storey_count(self.plan)) if all_storeys else [self._storey(storey)]
+        top = None if to_storey is None else self._storey(to_storey)
+        self._blocked = 0
+        added, skipped = [], 0
+        for s in storeys:
+            sub = storey_plan(self.plan, s)
+            targets = [given] if at is None else self._targets(info, sub, s, at)
+            for t in targets:
+                if room and room != "*" and b in ("wall", "area"):
+                    t = {**t, "room": self.plan.room(room).name}
+                    if self.plan.room(room).storey != s:
+                        raise ValueError(f"{room} is on {storey_name(self.plan, self.plan.room(room).storey)}; give storey= to match")
+                if "x" in t:
+                    t = {**t, "x": round(float(t["x"]), 1), "y": round(float(t["y"]), 1)}
+                if self._taken(kind, s, t):
+                    skipped += 1
+                    continue
+                e = Element(self.plan.next_id(info["tag"]), kind, storey=s, rotation=rotation % (180 if b == "point" else 360),
+                            w=float(width) if width else None, d=float(depth) if depth else None,
+                            h=float(height) if height is not None else None, label=label,
+                            side=(t.get("side") or side or "").upper() or None, part=0, position=float(position),
+                            length=float(length) if length else None, to_storey=top,
+                            **{k: v for k, v in t.items() if k != "side"})
+                self.plan.elements.append(e)
+                added.append(e)
+        if not added:
+            raise ValueError("nothing was added: " + ("every place already has one" if skipped else
+                                                     "every spot is in a doorway, window or stair" if self._blocked else
+                                                     "the helper found nothing to place on"))
+        out = self._after_edit(f"added {len(added)} {info['label'].lower()}{'s' if len(added) > 1 else ''}")
+        grid = EL.grid_lines(self.plan, self.rules)
+        out["added"] = [self._element_summary(e, grid) for e in added[:60]]
+        if skipped:
+            out["skipped_existing"] = skipped
+        if self._blocked:
+            out["skipped_blocked"] = f"{self._blocked} spot(s) in a doorway, window or stair were left out; place columns beside them by x, y"
+        if b == "point":
+            out["grid"] = {"numbers_x": dict(grid["x"]), "letters_y": dict(grid["y"])}
+        return out
+
+    def _taken(self, kind: str, s: int, t: dict) -> bool:
+        for e in self.plan.elements:
+            if e.kind != kind or e.storey != s:
+                continue
+            if "x" in t and abs(e.x - t["x"]) < 1 and abs(e.y - t["y"]) < 1:
+                return True
+            if any(k in t and k != "x" and k != "y" and getattr(e, k) == t[k] for k in ("over", "rect", "path", "ends")):
+                return True
+            if "room" in t and e.room == t["room"] and e.side == (t.get("side") or e.side) and not e.over:
+                return True
+        return False
+
+    def update_element(self, e: Element, x=None, y=None, storey=None, rotation=None, width=None, depth=None,
+                       height=None, kind=None, label=None, over=None, room=None, side=None, position=None, length=None,
+                       rect=None, to_storey=None, path=None, ends=None) -> dict:
+        if kind:
+            EL.kind_info(kind, self.rules)
+            e.kind = kind
+        if x is not None:
+            e.x = round(float(x), 1)
+        if y is not None:
+            e.y = round(float(y), 1)
+        if storey is not None:
+            e.storey = self._storey(storey)
+        if rotation is not None:
+            e.rotation = int(rotation) % 360
+        for attr, v in (("w", width), ("d", depth), ("h", height), ("length", length)):
+            if v is not None:  # 0: back to the kind's usual size
+                setattr(e, attr, float(v) or None)
+        for attr, v in (("over", over), ("rect", rect), ("path", path), ("ends", ends)):
+            if v is not None:
+                setattr(e, attr, v or None)
+        if room is not None:
+            e.room = (room if room == "*" else self.plan.room(room).name) if room else None
+        if side is not None:
+            e.side = side.upper() or None
+        if position is not None:
+            e.position = float(position)
+        if to_storey is not None:
+            e.to_storey = self._storey(to_storey)
+        if label is not None:
+            e.label = label
+        out = self._after_edit(f"updated {e.id}")
+        out["element"] = self._element_summary(e)
+        return out
+
+    def _item(self, item_id: str) -> Door | Window | Stair | Furniture | Element | Section:
+        for it in [*self.plan.doors, *self.plan.windows, *self.plan.stairs, *self.plan.furniture, *self.plan.elements, *self.plan.sections]:
             if it.id.lower() == item_id.lower():
                 return it
-        raise KeyError(f"no door, window, stair or furniture with id {item_id!r}")
+        raise KeyError(f"no door, window, stair, furniture, element or section with id {item_id!r}")
 
     def update_item(self, item_id: str, **changes) -> dict:
         it = self._item(item_id)
+        if isinstance(it, Section):
+            raise ValueError(f"{it.id} is a section: remove it and add_section again to move it")
+        if isinstance(it, Element):
+            return self.update_element(it, **{k: v for k, v in changes.items() if k in (
+                "x", "y", "storey", "rotation", "width", "depth", "height", "kind", "label", "over", "room", "side",
+                "position", "length", "rect", "to_storey", "path", "ends")})
         if isinstance(it, Furniture):
             return self.update_furniture(it.id, **{k: v for k, v in changes.items() if k in (
                 "room", "kind", "against", "position", "x", "y", "facing", "width", "depth", "height", "label")})
@@ -481,20 +721,96 @@ class PlanSession:
             self.plan.stairs.remove(it)
         elif isinstance(it, Furniture):
             self.plan.furniture.remove(it)
+        elif isinstance(it, Element):
+            self.plan.elements.remove(it)
+        elif isinstance(it, Section):
+            self.plan.sections.remove(it)
         else:
             self.plan.windows.remove(it)
         return self._after_edit(f"removed {it.id}")
 
     # ---- output ---------------------------------------------------------------
-    def preview(self, path: str | None = None, dpi: int = 110) -> Path:
+    def schedule(self, which: list[str] | None = None, csv: bool = False) -> dict:
+        """The door, window and element schedules and the quantities, as tables; csv=True also writes each as
+        <name>-<table>.csv in the plans folder."""
+        from .schedule import schedules, write_csv
+
+        tables = schedules(self.plan, self.rules, which)
+        out: dict = {"tables": tables}
+        if csv:
+            out["csv_files"] = write_csv(tables, self.workdir, _slug(self.plan.name))
+        return out
+
+    def add_section(self, x: float | None = None, y: float | None = None, look: str | None = None,
+                    through: str | None = None) -> dict:
+        """A section cut along x = const (looking E or W) or y = const (looking N or S), or through the middle of a
+        room. Its letter is the first one not taken."""
+        from .model import footprint
+
+        if through:
+            r = self.plan.room(through)
+            cx, cy = r.poly().centroid.coords[0]
+            if look and look.upper() in ("E", "W"):
+                x = round(cx)
+            else:
+                y = round(cy)
+        if (x is None) == (y is None):
+            raise ValueError("give x (a north-south cut) or y (an east-west cut), or through= a room")
+        look = (look or ("N" if y is not None else "E")).upper()
+        if y is not None and look not in ("N", "S"):
+            raise ValueError("a cut along y = ... looks N or S")
+        if x is not None and look not in ("E", "W"):
+            raise ValueError("a cut along x = ... looks E or W")
+        fp = footprint(self.plan)
+        if not fp:
+            raise ValueError("add rooms first")
+        if (y is not None and not fp[1] < y < fp[3]) or (x is not None and not fp[0] < x < fp[2]):
+            raise ValueError(f"the cut misses the building, which spans x {fp[0]:.0f}..{fp[2]:.0f}, y {fp[1]:.0f}..{fp[3]:.0f}")
+        used = {c.label for c in self.plan.sections}
+        label = next(ch for ch in "ABCDEFGHJKLMNPQRSTUVWXYZ" if ch not in used)
+        sec = Section(self.plan.next_id("SEC"), label, float(x) if x is not None else None, float(y) if y is not None else None, look)
+        self.plan.sections.append(sec)
+        out = self._after_edit(f"added section {label}-{label}")
+        out["section"] = {"id": sec.id, "label": label, **({"x": sec.x} if sec.x is not None else {"y": sec.y}), "look": look,
+                          "next": f"preview(view='{label}') to see it"}
+        return out
+
+    def _views(self, view: str) -> list[str]:
+        v = view.strip().lower()
+        if v == "elevations":
+            return ["south", "east", "north", "west"]
+        if v == "sections":
+            if not self.plan.sections:
+                raise ValueError("no sections yet: add_section first")
+            return [c.label for c in self.plan.sections]
+        return [w.strip() for w in view.split(",") if w.strip()]
+
+    def preview(self, path: str | None = None, dpi: int = 110, view: str | None = None) -> Path:
+        if view and view.lower() != "plan":
+            from .views import render_views_png
+
+            which = self._views(view)
+            p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-{_slug(view.replace(',', ' '))}.png"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            return Path(render_views_png(self.plan, self.rules, which, p, dpi=dpi))
         p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}.png"
         return render_png(self.plan, self.rules, p, dpi=dpi)
 
-    def export(self, path: str | None = None, fmt: str = "dxf", force: bool = False) -> dict:
+    def export(self, path: str | None = None, fmt: str = "dxf", force: bool = False, view: str | None = None) -> dict:
         s = self.check()
         if not s["ok"] and not force:
             return {"exported": False, "reason": f"{s['error_count']} rule errors; fix them or pass force=true", "errors": s["errors"]}
         fmt = fmt.lower()
+        if view and view.lower() != "plan":
+            from .views import build_views_dxf
+
+            if fmt != "dxf":
+                raise ValueError("elevations and sections export as DXF")
+            p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-{_slug(view.replace(',', ' '))}.dxf"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            build_views_dxf(self.plan, self.rules, self._views(view)).saveas(p)
+            self._autosave()
+            return {"exported": True, "file": str(p), "forced_with_errors": (not s["ok"]), "warnings": s["warnings"]}
         p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}.{fmt}"
         if fmt == "dxf":
             export_dxf(self.plan, self.rules, p)

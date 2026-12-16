@@ -194,7 +194,7 @@ def test_furniture_of_the_users_own(studio, tmp_path):
     assert export_dxf(plan, R, tmp_path / "f.dxf").exists()
     assert not [w for w in _j(server.validate())["warnings"] if w["rule"].startswith("furniture")]
 
-    out = _j(server.remove_furniture_kind("pooja_unit", scope="rules_file"))
+    out = _j(server.remove_kind("pooja_unit", scope="rules_file"))
     assert out["reset"] and "pooja_unit" not in _j(server.list_furniture_kinds())
     build_model3d(server.S.plan, server.S.rules)  # a placed piece of a removed kind still builds, as a block
 

@@ -173,6 +173,48 @@ class Furniture:
 
 
 @dataclass
+class Element:
+    """A building element of a kind from elements.kinds (a column, a chajja, a shaft, a beam, a light point).
+    Which placement fields count depends on the kind's bucket: point and symbol elements use x, y (the centre, in
+    plan mm: the building's grid, not a room's); wall elements over or room + side; area elements room or rect;
+    line elements path or ends. Every element is on one storey."""
+    id: str  # its tag: the kind's prefix and a number (C1, C2 ...)
+    kind: str
+    x: float = 0.0
+    y: float = 0.0
+    storey: int = 0
+    rotation: int = 0  # point: 0 or 90 (a quarter turn swaps width and depth); symbol: degrees anticlockwise
+    w: float | None = None  # mm; None = the kind's usual size
+    d: float | None = None
+    h: float | None = None  # mm; None = the kind's usual height (for a column: up to the floor above)
+    label: str = ""
+    # wall elements: over a door or window (its id), or along a side of a room; length None = the opening plus the
+    # kind's overhang each side, or the whole side
+    over: str | None = None
+    room: str | None = None  # wall elements: the room whose side it runs along; area elements: the room it fills ('*': the whole storey)
+    side: str | None = None
+    part: int = 0
+    position: float = 0.5
+    length: float | None = None
+    rect: list | None = None  # area elements: [x, y, w, h] in plan mm, instead of a room
+    to_storey: int | None = None  # area voids (a shaft): the highest storey it passes through; None = the top one
+    path: list | None = None  # line elements: [[x, y], ...] in plan mm
+    ends: list | None = None  # line elements: two element ids (columns) it runs between, followed as they move
+
+
+@dataclass
+class Section:
+    """A section cut through the whole building along a straight line: x = a constant (a north-south cut) or
+    y = a constant (east-west), looking one way (look: N/S for a y cut, E/W for an x cut). Its label is the letter on
+    the drawing (section A-A)."""
+    id: str
+    label: str
+    x: float | None = None
+    y: float | None = None
+    look: str = "N"
+
+
+@dataclass
 class Plan:
     name: str = "Untitled plan"
     plot_w: float | None = None  # optional plot boundary, mm
@@ -183,6 +225,8 @@ class Plan:
     storeys: list[Storey] = field(default_factory=list)
     stairs: list[Stair] = field(default_factory=list)
     furniture: list[Furniture] = field(default_factory=list)
+    elements: list[Element] = field(default_factory=list)
+    sections: list[Section] = field(default_factory=list)
     notes: str = ""
 
     # ---- lookup -------------------------------------------------------------
@@ -196,7 +240,7 @@ class Plan:
         return any(r.name.lower() == name.lower() for r in self.rooms)
 
     def next_id(self, prefix: str) -> str:
-        used = {d.id for d in self.doors} | {w.id for w in self.windows} | {s.id for s in self.stairs} | {f.id for f in self.furniture}
+        used = {d.id for d in self.doors} | {w.id for w in self.windows} | {s.id for s in self.stairs} | {f.id for f in self.furniture} | {e.id for e in self.elements} | {s.id for s in self.sections}
         i = 1
         while f"{prefix}{i}" in used:
             i += 1
@@ -218,6 +262,8 @@ class Plan:
             storeys=[Storey(**x) for x in d.get("storeys", [])],
             stairs=[Stair(**x) for x in d.get("stairs", [])],
             furniture=[Furniture(**x) for x in d.get("furniture", [])],
+            elements=[Element(**x) for x in d.get("elements", [])],
+            sections=[Section(**x) for x in d.get("sections", [])],
             notes=d.get("notes", ""),
         )
 
@@ -261,7 +307,7 @@ def wall_height(plan: Plan, rules: dict, s: int) -> float:
 
 
 def storey_plan(plan: Plan, s: int) -> Plan:
-    """The rooms, doors, windows and stairs of one storey, as a plan of its own (rooms are shared, not copied)."""
+    """The rooms, doors, windows, stairs, furniture and elements of one storey, as a plan of its own (rooms are shared, not copied)."""
     names = {r.name.lower() for r in plan.rooms if r.storey == s}
     return Plan(
         name=plan.name,
@@ -273,6 +319,8 @@ def storey_plan(plan: Plan, s: int) -> Plan:
         storeys=plan.storeys,
         stairs=[st for st in plan.stairs if st.room.lower() in names],
         furniture=[f for f in plan.furniture if f.room.lower() in names],
+        elements=[e for e in plan.elements if e.storey == s],
+        sections=plan.sections,
         notes=plan.notes,
     )
 

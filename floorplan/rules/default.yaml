@@ -11,6 +11,17 @@
 drawing:
   scale: 100            # 1:100. Text heights below are paper sizes; the engine scales them.
   title_block: true
+  grid: true            # draw the structural grid (lines through the columns, 1 2 3 / A B C) when there are columns
+  opening_tags: true    # write each door's and window's id (D1, W1) beside it: the key to the schedules
+  schedules: false      # draw the door and window schedules as tables beside the plans
+
+# Site rules, checked when the plan has a plot (new_plan plot_w, plot_h). 0 or null = no limit.
+site:
+  front: S              # which side of the plot faces the road; left and right are as seen from the road
+  setbacks_mm: { front: 0, rear: 0, left: 0, right: 0 }   # clear distance from each plot edge to the outer wall face
+  max_fsi: null         # floor space index (FAR): built-up area of all storeys / plot area, e.g. 1.75
+  max_coverage_pct: null  # ground floor's built-up area as a % of the plot, e.g. 60
+  max_height_mm: null   # ground floor level to the highest point built (parapets included), e.g. 15000
 
 walls:
   exterior_mm: 230      # one-brick wall
@@ -29,6 +40,8 @@ layers:
   plot:     { name: A-SITE-PLOT,  color: 8, lineweight: 0.18, linetype: DASHED }
   stairs:   { name: A-FLOR-STRS,  color: 6, lineweight: 0.25 }
   furniture: { name: A-FURN,      color: 8, lineweight: 0.13 }
+  grid:     { name: S-GRID,       color: 8, lineweight: 0.18, linetype: CENTER }
+  section:  { name: A-ANNO-SECT,  color: 1, lineweight: 0.35, linetype: DASHDOT }
   fill_prefix: A-AREA-          # room fills go on A-AREA-BEDROOM, A-AREA-KITCHEN ...
 
 wall_fill: { color: [60, 60, 60] }   # solid hatch inside walls; set to null for outlines only
@@ -121,6 +134,11 @@ stairs:
 # plants), parts (boxes and cylinders in fractions of the piece) and plan lines. Empty: only the built-in kinds.
 furniture_kinds: {}
 
+# Your own element kinds (define_element_kind): columns, piers and other building elements beyond the
+# built-in column and round_column. Each names a bucket (point so far), a label, a tag (the id prefix), its
+# size, how it is drawn (plan, layer), its material slot, IFC class and which checks apply.
+element_kinds: {}
+
 # 3D model (GLB, IFC, web viewer, 3D preview). Floors take each room type's `fill` colour.
 # Colours are RGB, or RGBA where the 4th value is opacity 0-255.
 model3d:
@@ -140,6 +158,7 @@ model3d:
     fixture: [246, 246, 244]
     upholstery: [214, 199, 173]
     plant: [92, 140, 80]
+    column: [225, 222, 214]
 
 # Materials for the 3D model. Each one is drawn by code from a pattern and colours, or is an image file
 # (put it in Floorplans/Studio/textures, or upload it in the Studio). size_mm: how wide one repeat of the
