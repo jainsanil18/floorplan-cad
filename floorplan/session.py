@@ -21,6 +21,7 @@ from .viewer import export_html
 from . import elements as EL
 from .site import summary as site_summary
 from . import furniture as FU
+from .roof import roof_geom
 from .model import (
     DOOR_STYLES, OUTSIDE, SIDES, WINDOW_STYLES, Dimension, Door, Element, Furniture, Plan, Room, Section, Stair, Storey, Window, clear_area_m2, clear_size,
     clear_poly, door_height, elevation, floor_to_floor, storey_count, storey_name, storey_plan, window_span,
@@ -159,6 +160,7 @@ class PlanSession:
             "stairs": [self._stair_summary(st) for st in p.stairs],
             "furniture": [self._furniture_summary(f) for f in p.furniture],
             **({"site": site} if (site := site_summary(p, R)) else {}),
+            **({"roof": self._roof_summary(rg)} if (rg := roof_geom(p, R)) else {}),
             **({"dimensions": [{"id": d.id, "from": d.a, "to": d.b, "along": d.along, "storey": d.storey} for d in p.dimensions]}
                if p.dimensions else {}),
             **({"sections": [{"id": c.id, "label": c.label, **({"x": c.x} if c.x is not None else {"y": c.y}), "look": c.look}
@@ -797,6 +799,10 @@ class PlanSession:
         from .sun import render_png, sun_study
 
         out = sun_study(self.plan, self.rules, latitude, longitude, date, times, utc_offset, north_deg)
+        # the site is remembered: the 3D viewer's sun and later studies use it
+        self.plan.location = {"latitude": float(latitude), "longitude": float(longitude), "north_deg": float(north_deg),
+                              **({"utc_offset": float(utc_offset)} if utc_offset is not None else {})}
+        self._autosave()
         p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-sun-{date}.dxf"
         p.parent.mkdir(parents=True, exist_ok=True)
         out["doc"].saveas(p)
@@ -828,10 +834,15 @@ class PlanSession:
         g = roof_geom(self.plan, self.rules)
         out = self._after_edit(f"set a {kind} roof" + (f" at {g.pitch:g}°, {g.overhang:.0f} mm overhang" if g else ""))
         if g:
-            out["roof"] = {"kind": kind, "pitch_deg": g.pitch, "overhang_mm": g.overhang, "eaves_level_mm": round(g.eave_z),
-                           "ridge_level_mm": round(g.ridge_z), "faces": len(g.faces), "gables": len(g.gables),
-                           "area_m2": round(sum(f.poly.area for f in g.faces) / 1e6 / math.cos(math.radians(g.pitch)), 1)}
+            out["roof"] = self._roof_summary(g)
         return out
+
+    @staticmethod
+    def _roof_summary(g) -> dict:
+        return {"kind": g.kind, "pitch_deg": g.pitch, "overhang_mm": g.overhang, "eaves_level_mm": round(g.eave_z),
+                "ridge_level_mm": round(g.ridge_z), "faces": len(g.faces), "gables": len(g.gables),
+                "hips": sum(k == "hip" for k, _, _ in g.lines), "valleys": sum(k == "valley" for k, _, _ in g.lines),
+                "area_m2": round(sum(f.poly.area for f in g.faces) / 1e6 / math.cos(math.radians(g.pitch)), 1)}
 
     def add_section(self, x: float | None = None, y: float | None = None, look: str | None = None,
                     through: str | None = None) -> dict:

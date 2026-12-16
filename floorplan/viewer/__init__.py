@@ -102,6 +102,9 @@ def model_json(plan: Plan, rules: dict, rules_name: str = "defaults", texture_ur
                    "rtype": plan.room(p.room).type if p.room else None, "storey": p.storey,
                    "pos": _to_three(p.mesh.triangles)} for p in m.parts if p.kind != "stair"],
         "cap_rgba": list(rules["model3d"]["colors"]["wall_cut"])[:3] + [255],
+        # where the site is (set by a sun study): the viewer's sun then follows the real sun by date and time
+        "site": plan.location,
+        "roof": any(p.kind == "roof" for p in m.parts),
         "rooms": [{**r, "x": r["x"] / 1000, "y": r["z"] / 1000, "z": -r["y"] / 1000,
                    "size": max(plan.room(r["name"]).w, plan.room(r["name"]).h) / 1000} for r in m.rooms],
     }

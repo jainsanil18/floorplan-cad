@@ -215,6 +215,8 @@ materials:
   light_wood:       { name: Light wood,        kind: furniture, pattern: wood,  colors: ['#c9a273', '#e2c49b'], size_mm: 800, roughness: 0.6 }
   grey_fabric:      { name: Grey fabric,       kind: upholstery, pattern: noise, colors: ['#8d8f93', '#7a7c80'], size_mm: 400, roughness: 1.0 }
   beige_fabric:     { name: Beige fabric,      kind: upholstery, pattern: noise, colors: ['#d6c7ad', '#c4b497'], size_mm: 400, roughness: 1.0 }
+  clay_roof_tiles:  { name: Clay roof tiles,   kind: roofs,  pattern: roof_tiles, colors: ['#a65a3e', '#6e3624'], size_mm: 1600, roughness: 0.8 }
+  slate_roof:       { name: Slate,             kind: roofs,  pattern: roof_tiles, colors: ['#5b616a', '#2c3036'], size_mm: 1600, roughness: 0.7 }
   white_ceramic:    { name: White ceramic,     kind: fixtures,  pattern: solid, color: '#f6f6f3', size_mm: 1000, roughness: 0.15 }
 
 # Which material each part of the building uses. null = the plain colour in model3d.colors;
@@ -228,6 +230,7 @@ finishes:
   stairs: sandstone
   rails: black_steel
   slabs: concrete
+  roofs: clay_roof_tiles
   furniture: light_wood
   upholstery: beige_fabric
   fixtures: white_ceramic

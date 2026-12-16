@@ -382,7 +382,7 @@ def list_materials() -> str:
 
 
 @tool("Choose a part's material", destructive=True, idempotent=True)
-def set_finish(part: Annotated[Literal["walls", "floors", "doors", "glass", "stairs", "rails", "slabs"], P("The part of the 3D model.")],
+def set_finish(part: Annotated[Literal["walls", "floors", "doors", "glass", "stairs", "rails", "slabs", "roofs"], P("The part of the 3D model.")],
                material: Annotated[str | None, P("A material id from list_materials, or null to go back to the plain colour (for floors: each room's colour in the 2D plan).")],
                room_type: Annotated[str | None, P("Only for floors: give this room type its own floor, e.g. 'bathroom'. Omit for every room.")] = None) -> str:
     """Choose the material one part of the 3D model is made of. With a project open the choice is that project's
@@ -426,7 +426,7 @@ def add_material(name: Annotated[str, P("The material's name, e.g. 'Herringbone 
                  metalness: Annotated[float, P("0 = not metal, 1 = metal.")] = 0.0,
                  opacity: Annotated[float, P("1 = solid; below 1 for glass.")] = 1.0,
                  kind: Annotated[Literal["any", "walls", "floors", "doors", "glass", "stairs", "rails"], P(KIND)] = "any",
-                 use_for: Annotated[Literal["walls", "floors", "doors", "glass", "stairs", "rails", "slabs"] | None, P("Also use it for this part straight away, as set_finish does. Omit to only add it to the library.")] = None,
+                 use_for: Annotated[Literal["walls", "floors", "doors", "glass", "stairs", "rails", "slabs", "roofs"] | None, P("Also use it for this part straight away, as set_finish does. Omit to only add it to the library.")] = None,
                  room_type: Annotated[str | None, P("With use_for='floors': only for this room type, e.g. 'kitchen'.")] = None) -> list:
     """Create a material in the user's library, shared by every project, in one of three ways: a built-in pattern
     in chosen colours; a drawing, a texture you design from shapes (herringbone, hexagon tiles, Athangudi motifs,

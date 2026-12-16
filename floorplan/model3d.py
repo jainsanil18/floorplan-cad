@@ -70,7 +70,7 @@ class Model3D:
 
 SLOT = {"wall": "walls", "plinth": "walls", "floor": "floors", "door": "doors", "glass": "glass", "stair": "stairs",
         "rail": "rails", "guard": "rails", "slab": "slabs", "furniture": "furniture", "upholstery": "upholstery",
-        "fixture": "fixtures"}
+        "fixture": "fixtures", "roof": "roofs"}
 PART_KIND = {"furniture": "furniture", "upholstery": "upholstery", "fixtures": "fixture", "plants": "plant"}
 
 
@@ -450,9 +450,11 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
     # --- a pitched roof over the top storey (not in a cut-away view: it would hide the floor being looked at)
     rg = roof_geom(plan, rules) if cut == math.inf else None
     if rg is not None:
-        rm = roof_meshes(rg)
+        rm = roof_meshes(rg, seamless=True)
         if rm["roof"]:
-            parts.append(Part("roof", "roof", trimesh.util.concatenate(rm["roof"]), rgba(col.get("roof", [158, 82, 62])), None, rg.storey, None))
+            rmid = MAT.finish(rules, "roofs", None)
+            parts.append(Part("roof", "roof", trimesh.util.concatenate(rm["roof"]),
+                              MAT.rgba(rules, rmid) if rmid else rgba(col.get("roof", [158, 82, 62])), None, rg.storey, rmid))
         if rm["gable"]:
             mid = MAT.finish(rules, "walls", None)
             parts.append(Part("gable walls", "wall", trimesh.util.concatenate(rm["gable"]),

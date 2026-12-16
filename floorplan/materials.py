@@ -23,7 +23,7 @@ from PIL import Image
 
 from .paths import studio_dir
 
-PATTERNS = ("solid", "noise", "wood", "planks", "tiles", "bricks", "marble", "speckle", "brushed")
+PATTERNS = ("solid", "noise", "wood", "planks", "tiles", "bricks", "marble", "speckle", "brushed", "roof_tiles")
 SLOTS = {
     "walls": "Walls (both faces)",
     "floors": "Floors",
@@ -32,6 +32,7 @@ SLOTS = {
     "stairs": "Stairs",
     "rails": "Railings and handrails",
     "slabs": "Floor slab edges",
+    "roofs": "Pitched roof",
     "furniture": "Furniture (wood, tables, cabinets)",
     "upholstery": "Sofas and mattresses",
     "fixtures": "Fixtures (WC, basin, bath, appliances)",
@@ -125,6 +126,21 @@ def _pattern(pattern: str, colors: list, seed: str) -> np.ndarray:
         tone = _rng(seed + "t").uniform(-0.05, 0.05, n * n)[cell]
         img = _mix(c1, tuple(v * 0.9 for v in c1), fbm(seed, base=8, octaves=4) * 0.5 + 0.25 + tone * 4)
         img[grout] = np.array(c2, np.float32)
+        return img
+    if pattern == "roof_tiles":  # staggered courses, each tile lit along its length and shadowed where the next laps it
+        rows, cols = 8, 5
+        row = (y * rows).astype(int)
+        u = (x * cols + 0.5 * (row % 2)) % cols
+        fy = (y * rows) % 1.0
+        tile = row * cols + u.astype(int)
+        rng = _rng(seed + "t")
+        tone = rng.uniform(-0.14, 0.14, rows * cols)[tile % (rows * cols)]
+        lap = np.clip(fy / 0.18, 0, 1) ** 0.6  # the shadow under the course above
+        joint = np.minimum(u % 1.0, 1 - (u % 1.0)) < 0.018
+        t = np.clip(fbm(seed, base=10, octaves=4) * 0.35 + 0.35 + tone + 0.25 * fy, 0, 1)
+        img = _mix(c2, c1, t)
+        img = img * (0.55 + 0.45 * lap)[..., None]
+        img[joint] *= 0.6
         return img
     if pattern == "bricks":  # stretcher bond: 4 bricks a row, 11 courses
         rows, cols, m = 11, 4, 0.012
@@ -397,7 +413,7 @@ def import_image(src: bytes | str | Path, mid: str) -> str:
     return name
 
 
-KINDS = ("any", "walls", "floors", "doors", "glass", "stairs", "rails")
+KINDS = ("any", "walls", "floors", "doors", "glass", "stairs", "rails", "roofs")
 
 
 def _check_numbers(size_mm=None, roughness=None, metalness=None, opacity=None, kind=None) -> None:

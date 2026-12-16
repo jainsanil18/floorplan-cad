@@ -331,6 +331,7 @@ class Plan:
     sections: list[Section] = field(default_factory=list)
     dimensions: list[Dimension] = field(default_factory=list)
     roof: dict | None = None  # a pitched roof over the top storey (roof.py): kind, pitch_deg, overhang_mm, ridge, falls
+    location: dict | None = None  # the site on the globe (sun.py): latitude, longitude, utc_offset, north_deg
     notes: str = ""
 
     # ---- lookup -------------------------------------------------------------
@@ -370,6 +371,7 @@ class Plan:
             sections=[Section(**x) for x in d.get("sections", [])],
             dimensions=[Dimension(**x) for x in d.get("dimensions", [])],
             roof=d.get("roof"),
+            location=d.get("location"),
             notes=d.get("notes", ""),
         )
 
@@ -441,6 +443,7 @@ def storey_plan(plan: Plan, s: int) -> Plan:
         sections=plan.sections,
         dimensions=plan.dimensions,
         roof=plan.roof,
+        location=plan.location,
         notes=plan.notes,
     )
 

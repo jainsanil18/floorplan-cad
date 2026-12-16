@@ -29,7 +29,9 @@ button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#f
 #toggles button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 input[type=range]{width:100%;accent-color:var(--acc);height:44px;margin:0}
-.lab span{font-weight:400;color:var(--mute);font-variant-numeric:tabular-nums}
+.lab span,legend span{font-weight:400;color:var(--mute);font-variant-numeric:tabular-nums}
+input[type=date]{font:inherit;font-size:15px;min-height:44px;padding:0 10px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;flex:1 1 140px}
+#sunread{font-size:13px;color:var(--mute);margin:2px 0 0;font-variant-numeric:tabular-nums}
 #rooms{list-style:none;margin:0;padding:0;display:grid;gap:2px}
 #rooms button{width:100%;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;border:0;border-radius:6px;padding:6px 8px}
 #rooms button:hover{background:var(--soft)}
@@ -60,6 +62,11 @@ canvas:active{cursor:grabbing}
  <fieldset><legend>View</legend><div class="row" id="views"></div></fieldset>
  <fieldset id="floorset" hidden><legend>Floor</legend><div class="row" id="floors"></div></fieldset>
  <div><label class="lab" for="cut">Cut height <span id="cutv"></span></label><input type="range" id="cut" min="0.3" step="0.05"></div>
+ <fieldset id="sunset" hidden><legend>Sun <span id="sunwhere"></span></legend>
+  <div class="row"><input type="date" id="sdate" aria-label="Date"><button id="splay" aria-pressed="false">Play the day</button></div>
+  <label class="lab" for="stime" style="margin-top:10px">Time <span id="stimev"></span></label><input type="range" id="stime" min="4.5" max="20.5" step="0.0833">
+  <p id="sunread"></p>
+ </fieldset>
  <fieldset><legend>Show</legend><div class="row" id="toggles"></div></fieldset>
  <div><div class="lab" id="roomslab">Rooms</div><ul id="rooms" aria-labelledby="roomslab"></ul></div>
 </aside>
@@ -113,10 +120,11 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.localClippingEnabled = true;
 const scene = new THREE.Scene();
-const cam = new THREE.PerspectiveCamera(35, 1, 0.05, 1000);
+const cam = new THREE.PerspectiveCamera(35, 1, 0.05, 1000);  // far: set to clear the sky once the model's size is known
 const [lo, hi] = M.bounds.map(v => new THREE.Vector3(...v));
 const center = lo.clone().add(hi).multiplyScalar(0.5);
 const radius = hi.clone().sub(lo).length() / 2;
+cam.far = Math.max(1000, radius * 100); cam.updateProjectionMatrix();
 const H = M.height;
 const clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), H);
 const srgb = c => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
@@ -136,7 +144,23 @@ function boxUV(g) {
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
-const geom = b64 => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bytes(b64).buffer), 3)); g.computeVertexNormals(); boxUV(g); return g; };
+// a roof's texture runs with its slope: courses along the contours, as tiles are laid
+function slopeUV(g) {
+  const p = g.attributes.position.array, uv = new Float32Array(p.length / 3 * 2);
+  for (let t = 0; t < p.length; t += 9) {
+    const a = new THREE.Vector3(p[t+3]-p[t], p[t+4]-p[t+1], p[t+5]-p[t+2]), b = new THREE.Vector3(p[t+6]-p[t], p[t+7]-p[t+1], p[t+8]-p[t+2]);
+    const n = a.cross(b).normalize();
+    let u = new THREE.Vector3(0, 1, 0).cross(n);
+    if (u.lengthSq() < 1e-6) u.set(1, 0, 0); else u.normalize();
+    const v = n.clone().cross(u);
+    for (let k = 0; k < 3; k++) {
+      const x = p[t+3*k], y = p[t+3*k+1], z = p[t+3*k+2], o = (t / 3 + k) * 2;
+      uv[o] = x * u.x + y * u.y + z * u.z; uv[o+1] = x * v.x + y * v.y + z * v.z;
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+const geom = (b64, kind) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bytes(b64).buffer), 3)); g.computeVertexNormals(); (kind === 'roof' ? slopeUV : boxUV)(g); return g; };
 
 // --- materials: which one each part uses comes from the finishes; the Studio can swap them live ---------
 let LOOK = {materials: M.materials || {}, finishes: M.finishes || {}};
@@ -168,12 +192,13 @@ function style(mesh) {
   [mat.roughness, mat.metalness] = m ? [m.roughness, m.metalness] : (DEF[p.kind] || [0.85, 0]);
   mat.transparent = a < 1; mat.opacity = a; mat.depthWrite = a >= 1;
   mesh.castShadow = a >= 1 && p.kind !== 'floor';
+  mat.envMapIntensity = p.kind === 'floor' ? 0.45 : p.kind === 'glass' ? 1.6 : 1;  // indoors sees little of the sky
   mat.needsUpdate = true;
 }
 for (const p of M.parts) {
   // stair handrails, like the stairs, are shown whole on their own floor and never cut
   const mat = new THREE.MeshStandardMaterial({side: THREE.DoubleSide, clippingPlanes: p.kind === 'rail' ? [] : [clip], clipShadows: true});
-  const mesh = new THREE.Mesh(geom(p.pos), mat);
+  const mesh = new THREE.Mesh(geom(p.pos, p.kind), mat);
   mesh.receiveShadow = p.kind !== 'glass';
   mesh.userData = p;
   style(mesh);
@@ -238,21 +263,111 @@ const capMat = new THREE.MeshBasicMaterial({color: srgb(M.cap_rgba), side: THREE
 // section caps: one pair per storey (outline with door/window gaps, and without)
 const caps = S.map(s => { const c = {s, cut: new THREE.Mesh(geom(s.caps.cut), capMat), solid: new THREE.Mesh(geom(s.caps.solid), capMat)}; scene.add(c.cut, c.solid); return c; });
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d2ca, 1.7));
-const sun = new THREE.DirectionalLight(0xffffff, 2.3);
-sun.position.copy(center).add(new THREE.Vector3(radius * 1.2, radius * 2.4, radius * 1.6));
+// --- light and setting: a sky that follows the sun, light taken from that sky, grass, the sun's own shadows ---
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+const hemi = new THREE.HemisphereLight(0xffffff, 0xd9d2ca, 0.35);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 3);
 sun.target.position.copy(center);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, {left: -radius * 1.3, right: radius * 1.3, top: radius * 1.3, bottom: -radius * 1.3, near: 0.5, far: radius * 8});
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.02;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, {left: -radius * 1.15, right: radius * 1.15, top: radius * 1.15, bottom: -radius * 1.15, near: 0.5, far: radius * 9});
+sun.shadow.bias = -0.0003;
+sun.shadow.normalBias = 0.025;
 scene.add(sun, sun.target);
+// the sky: a dome shaded from horizon to zenith, warmer and darker as the sun drops, with a glow round the sun
+const skyU = {sunDir: {value: new THREE.Vector3(0, 1, 0)}, top: {value: new THREE.Color()}, horizon: {value: new THREE.Color()},
+              below: {value: new THREE.Color()}, glow: {value: new THREE.Color()}};
+const skyMat = new THREE.ShaderMaterial({uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 sunDir, top, horizon, below, glow; varying vec3 vDir;
+    void main(){
+      vec3 d = normalize(vDir); float h = d.y;
+      vec3 c = h > 0.0 ? mix(horizon, top, pow(min(h * 2.4, 1.0), 0.55)) : mix(horizon, below, min(-h * 5.0, 1.0));
+      float s = max(dot(d, normalize(sunDir)), 0.0);
+      c += glow * (pow(s, 6.0) * 0.45 + pow(s, 900.0) * 6.0) * smoothstep(-0.08, 0.02, sunDir.y);
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(radius * 40, 48, 24), skyMat);
+sky.renderOrder = -1;
+scene.add(sky);
+// image-based light: the same sky, blurred into an environment, lights and reflects off every surface
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMat));
+let envRT = null, envDue = true;
+function bakeEnv() {
+  const rt = pmrem.fromScene(envScene, 0.03, 0.1, 100);
+  if (envRT) envRT.dispose();
+  envRT = rt; scene.environment = rt.texture; envDue = false;
+}
+// grass: a speckled texture drawn here (no image to ship), fading into the horizon with distance
+function grassTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#66744a'; g.fillRect(0, 0, 512, 512);
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 60; i++) {  // broad patches, lighter and darker, so the lawn isn't one flat colour
+    const x = rnd() * 512, y = rnd() * 512, r = 40 + rnd() * 110;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `hsla(${72 + rnd() * 20},${18 + rnd() * 14}%,${26 + rnd() * 16}%,0.35)`); gr.addColorStop(1, 'hsla(80,20%,30%,0)');
+    for (const [ox, oy] of [[0, 0], [512, 0], [-512, 0], [0, 512], [0, -512]]) { g.save(); g.translate(ox, oy); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); g.restore(); }
+  }
+  for (let i = 0; i < 40000; i++) {  // blades
+    g.fillStyle = `hsla(${70 + rnd() * 28},${16 + rnd() * 18}%,${22 + rnd() * 26}%,0.8)`;
+    g.fillRect(rnd() * 512, rnd() * 512, 1 + rnd(), 1.5 + rnd() * 2.5);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const GR = radius * 40;
+const grassTex = grassTexture(); grassTex.repeat.set(GR / 6, GR / 6);
+const grass = new THREE.Mesh(new THREE.PlaneGeometry(GR, GR), new THREE.MeshStandardMaterial({map: grassTex, roughness: 1, metalness: 0}));
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(radius * 8, radius * 8), new THREE.ShadowMaterial({opacity: 0.14}));
-ground.rotation.x = -Math.PI / 2;
-ground.position.set(center.x, lo.y - 0.002, center.z);
-ground.receiveShadow = true;
-scene.add(ground);
+for (const g of [grass, ground]) { g.rotation.x = -Math.PI / 2; g.position.set(center.x, lo.y - 0.002, center.z); g.receiveShadow = true; scene.add(g); }
+const fog = new THREE.Fog(0xffffff, radius * 5, radius * 19);  // the lawn is gone into the haze before its edge
+
+// the sun: where it is in the sky (the NOAA solar formulas, as the sun study uses), at the site's place and time
+const SITE = M.site;
+function sunPos(lat, lon, y, mo, d, hour, off) {
+  const n = (Date.UTC(y, mo - 1, d) - Date.UTC(y, 0, 0)) / 864e5;
+  const leap = (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 366 : 365;
+  const g = 2 * Math.PI / leap * (n - 1 + (hour - off - 12) / 24);
+  const eq = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const de = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const ha = ((hour * 60 + eq + 4 * lon - 60 * off) / 4 - 180) * Math.PI / 180, phi = lat * Math.PI / 180;
+  const cz = Math.sin(phi) * Math.sin(de) + Math.cos(phi) * Math.cos(de) * Math.cos(ha);
+  const alt = 90 - Math.acos(Math.max(-1, Math.min(1, cz))) * 180 / Math.PI;
+  const az = Math.atan2(Math.sin(ha), Math.cos(ha) * Math.sin(phi) - Math.tan(de) * Math.cos(phi)) * 180 / Math.PI + 180;
+  return {alt, az: (az % 360 + 360) % 360};
+}
+const C = (h) => new THREE.Color(h);
+const lerpC = (a, b, t) => a.clone().lerp(b, Math.max(0, Math.min(1, t)));
+// sky colours by the sun's height: night, the golden hour, full day
+const SKY = {top: [C(0x0b1022), C(0x2d4a7c), C(0x1f5fbf)], horizon: [C(0x182036), C(0xf0b47c), C(0xb9d3ec)], glow: [C(0x000000), C(0xffb070), C(0xfff2dc)]};
+const skyAt = (k, alt) => alt < 0 ? lerpC(SKY[k][0], SKY[k][1], (alt + 8) / 8) : lerpC(SKY[k][1], SKY[k][2], alt / 28);
+let sunAlt = 45;
+function setSun(dir) {  // dir: toward the sun, three.js axes
+  dir.normalize();
+  sunAlt = Math.asin(dir.y) * 180 / Math.PI;
+  sun.position.copy(center).addScaledVector(dir, radius * 4);
+  const day = Math.max(0, Math.min(1, sunAlt / 6));
+  sun.intensity = 3.4 * day * Math.min(1, 0.45 + sunAlt / 40);
+  sun.color.copy(lerpC(C(0xffa060), C(0xfff6ea), sunAlt / 32));
+  hemi.intensity = 0.12 + 0.28 * day;
+  skyU.sunDir.value.copy(dir);
+  skyU.top.value.copy(skyAt('top', sunAlt)); skyU.horizon.value.copy(skyAt('horizon', sunAlt));
+  skyU.glow.value.copy(skyAt('glow', sunAlt)); skyU.below.value.copy(skyAt('horizon', sunAlt)).multiplyScalar(0.55);
+  fog.color.copy(skyU.horizon.value);
+  renderer.toneMappingExposure = 1.05 + 0.5 * (1 - Math.max(0, Math.min(1, sunAlt / 25)));
+  envDue = true; dirty = true;
+}
+
 
 // --- labels ------------------------------------------------------------------------
 const tags = M.rooms.map(r => {
@@ -276,7 +391,7 @@ const cv = {az: -50, el: 48, dist: radius * 3, tx: center.x, ty: 0.4, tz: center
 const aim = () => Math.max(0.4, Math.min(cut, H) / 2 - 0.4);  // look at the middle of what's showing
 let touched = false;
 let anim = null, dirty = true;
-const show = {labels: true, doors: true, glass: true, furniture: true, shadows: true};
+const show = {labels: true, doors: true, glass: true, furniture: true, shadows: true, outdoors: true, edges: true};
 const floorCut = s => s.elevation + Math.min(1.6, s.wall_height);
 let cut = FILE ? H : floorCut(S[0]), selected = -1;  // a CAD file opens whole; a plan opens cut like a dollhouse
 
@@ -307,7 +422,7 @@ function go(to) {
   if (reduce) { Object.assign(cv, end); dirty = true; return; }
   anim = {from, end, t0: performance.now()};
 }
-const VIEWS = [['3D', -50, 48], ['Top', -90, 89.9], ['South', -90, 10], ['East', 0, 10], ['North', 90, 10], ['West', 180, 10]];
+const VIEWS = [['3D', -50, 48], ['Eye level', -62, 9], ['Top', -90, 89.9], ['South', -90, 10], ['East', 0, 10], ['North', 90, 10], ['West', 180, 10]];
 $('views').innerHTML = VIEWS.map(([n], i) => `<button data-v="${i}" aria-pressed="${i === 0}">${n}</button>`).join('');
 $('views').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -318,7 +433,7 @@ $('views').addEventListener('click', e => {
 });
 
 const FURN = ['furniture', 'upholstery', 'fixture', 'plant'];
-const TOG = [['labels', 'Labels'], ['doors', 'Doors'], ['glass', 'Glass'], ['furniture', 'Furniture'], ['shadows', 'Shadows']].filter(([k]) => k !== 'furniture' || FURN.some(f => kinds[f]));
+const TOG = [['labels', 'Labels'], ['doors', 'Doors'], ['glass', 'Glass'], ['furniture', 'Furniture'], ['shadows', 'Shadows'], ['outdoors', 'Sky and garden'], ['edges', 'Edges']].filter(([k]) => k !== 'furniture' || FURN.some(f => kinds[f]));
 $('toggles').innerHTML = TOG.map(([k, n]) => `<button data-k="${k}" aria-pressed="true">${n}</button>`).join('');
 $('toggles').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -327,9 +442,25 @@ $('toggles').addEventListener('click', e => {
   for (const m of kinds.door || []) m.visible = show.doors;
   for (const m of kinds.glass || []) m.visible = show.glass;
   for (const f of FURN) for (const m of kinds[f] || []) m.visible = show.furniture;
-  sun.castShadow = show.shadows; ground.visible = show.shadows;
+  sun.castShadow = show.shadows;
+  outdoors();
+  for (const e of edges) e.visible = show.edges;
   dirty = true;
 });
+// outdoors: the sky, grass and haze; otherwise the page's own background with a soft shadow under the model
+function outdoors() {
+  sky.visible = grass.visible = show.outdoors;
+  ground.visible = !show.outdoors && show.shadows;
+  scene.fog = show.outdoors ? fog : null;
+  theme();
+}
+// crisp edges where surfaces fold (not across a curved wall's facets), cut with the model
+const edgeMat = new THREE.LineBasicMaterial({color: 0x2a2320, transparent: true, opacity: 0.3, clippingPlanes: [clip]});
+const edges = [];
+for (const k of ['wall', 'wall_cut', 'plinth', 'slab', 'roof', 'element', 'door']) for (const m of kinds[k] || []) {
+  const e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 28), edgeMat);
+  m.add(e); edges.push(e);
+}
 
 const cutEl = $('cut');
 cutEl.max = H; cutEl.value = cut;
@@ -422,7 +553,7 @@ canvas.addEventListener('dblclick', e => {
 });
 
 // --- theme, size, loop ---------------------------------------------------------------
-function theme() { scene.background = new THREE.Color(getComputedStyle(stage).backgroundColor); dirty = true; }
+function theme() { scene.background = show.outdoors ? null : new THREE.Color(getComputedStyle(stage).backgroundColor); dirty = true; }
 new MutationObserver(theme).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
 theme();
@@ -435,12 +566,42 @@ const sizer = new ResizeObserver(() => {
 });
 sizer.observe(stage);
 
+// the sun panel: only with a site (a sun study sets it); without one the light comes from the south-west at 40°
+const two = n => String(n).padStart(2, '0');
+const hhmm = h => `${two(Math.floor(h + 1e-6))}:${two(Math.round((h - Math.floor(h + 1e-6)) * 60) % 60)}`;
+let playing = false, lastT = 0;
+function applySun() {
+  if (!SITE) return;
+  const [y, mo, d] = ($('sdate').value || '2026-06-21').split('-').map(Number), h = +$('stime').value;
+  const off = SITE.utc_offset ?? SITE.longitude / 15;
+  const {alt, az} = sunPos(SITE.latitude, SITE.longitude, y, mo, d, h, off);
+  const a = alt * Math.PI / 180, b = (az + (SITE.north_deg || 0)) * Math.PI / 180;
+  setSun(new THREE.Vector3(Math.sin(b) * Math.cos(a), Math.sin(a), -Math.cos(b) * Math.cos(a)));
+  $('stimev').textContent = `· ${hhmm(h)}${SITE.utc_offset == null ? ' solar time' : ''}`;
+  $('sunread').textContent = alt > 0 ? `Altitude ${alt.toFixed(0)}° · azimuth ${az.toFixed(0)}° (from north)` : 'The sun is down';
+}
+if (SITE) {
+  $('sunset').hidden = false;
+  const la = SITE.latitude, lg = SITE.longitude;
+  $('sunwhere').textContent = `· ${Math.abs(la).toFixed(2)}°${la >= 0 ? 'N' : 'S'} ${Math.abs(lg).toFixed(2)}°${lg >= 0 ? 'E' : 'W'}`;
+  const now = new Date();
+  $('sdate').value = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  $('stime').value = 15.5;
+  for (const id of ['sdate', 'stime']) $(id).addEventListener('input', applySun);
+  $('splay').addEventListener('click', () => { playing = !playing; $('splay').setAttribute('aria-pressed', playing); lastT = 0; });
+  applySun();
+} else {
+  const a = 40 * Math.PI / 180, b = 225 * Math.PI / 180;  // from the south-west
+  setSun(new THREE.Vector3(Math.sin(b) * Math.cos(a), Math.sin(a), -Math.cos(b) * Math.cos(a)));
+}
+outdoors();
+
 const v = new THREE.Vector3(), walls = kinds.wall || [];
 function labels() {
   const w = stage.clientWidth, h = stage.clientHeight;
   for (const t of tags) {
     v.copy(t.p).project(cam);
-    if (!show.labels || v.z > 1 || t.r.storey !== shown) { t.d.style.display = 'none'; continue; }
+    if (!show.labels || v.z > 1 || t.r.storey !== shown || (M.roof && cut >= H - 0.001)) { t.d.style.display = 'none'; continue; }
     t.d.style.display = '';
     t.d.style.transform = `translate(${(v.x + 1) / 2 * w}px,${(1 - v.y) / 2 * h}px) translate(-50%,-50%)`;
     const d = cam.position.distanceTo(t.p);
@@ -452,6 +613,12 @@ function labels() {
   ray.far = Infinity;
 }
 function frame(now) {
+  if (playing) {  // an hour every 1.2 s, round from dawn to dusk
+    if (lastT) { let h = +$('stime').value + (now - lastT) / 1200; if (h > 20.5) h = 4.5; $('stime').value = h; applySun(); }
+    lastT = now;
+  }
+  if (envDue && show.outdoors) bakeEnv();
+  sky.position.copy(cam.position);
   if (anim) {
     const k = Math.min(1, (now - anim.t0) / 550), s = k * k * (3 - 2 * k);
     for (const key of Object.keys(anim.end)) cv[key] = anim.from[key] + (anim.end[key] - anim.from[key]) * s;

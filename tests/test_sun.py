@@ -72,3 +72,25 @@ def test_sun_study_on_a_house(studio):
         server.sun_study(latitude=19, longitude=72, date="2026-12-21", times=["9am"])
     with pytest.raises(Exception, match="YYYY-MM-DD"):
         server.sun_study(latitude=19, longitude=72, date="21/12/2026", times=["09:00"])
+
+
+def test_the_plan_remembers_its_site_for_the_3d_sun(studio):
+    """A sun study stores the site on the plan; the 3D viewer gets it (its sun then follows date and time) and the
+    pitched roof, which wears the roofs finish (clay tiles by default)."""
+    from floorplan import server
+    from floorplan.model import Plan
+    from floorplan.viewer import model_json
+
+    server.new_plan("Site house")
+    server.add_room("Living", "living", 0, 0, 8000, 6000)
+    server.add_door("Living", "outside", side="S")
+    server.set_roof(kind="hip", pitch_deg=25)
+    assert model_json(server.S.plan, server.S.rules)["site"] is None  # no site yet: a fixed sun
+    server.sun_study(latitude=19.07, longitude=72.88, date="2026-12-21", times=["12:00"], utc_offset_hours=5.5)
+    site = server.S.plan.location
+    assert site == {"latitude": 19.07, "longitude": 72.88, "north_deg": 0.0, "utc_offset": 5.5}
+    assert Plan.from_dict(json.loads(json.dumps(server.S.plan.to_dict()))).location == site  # saved and read back
+    m = model_json(server.S.plan, server.S.rules)
+    assert m["site"] == site and m["roof"] is True
+    roof = next(p for p in m["parts"] if p["kind"] == "roof")
+    assert roof.get("material") == "clay_roof_tiles" or "clay_roof_tiles" in json.dumps(m["materials"])
