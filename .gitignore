@@ -13,3 +13,9 @@ core
 dist-app/
 dist-win-app/
 packaging/wine/requirements-win.txt
+
+# the showcase writes these again in about a minute (python examples/showcase/render_villa.py)
+examples/showcase/out/*.dxf
+examples/showcase/out/*.glb
+examples/showcase/out/*.ifc
+examples/showcase/out/*.html

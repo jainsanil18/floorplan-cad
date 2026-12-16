@@ -1,0 +1,15 @@
+# Villa Solstice's own finishes, on top of the usual rules: real floors instead of the plan's colours.
+finishes:
+  walls: warm_paint
+  roofs: clay_roof_tiles
+  stairs: black_granite
+  floors:
+    default: vitrified_tiles
+    living: white_marble
+    kitchen: vitrified_tiles
+    bedroom: oak_planks
+    study: walnut_planks
+    bathroom: anti_skid_tiles
+    utility: anti_skid_tiles
+    corridor: kota_stone
+    staircase: kota_stone

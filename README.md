@@ -429,6 +429,38 @@ The viewer is one HTML file with three.js (MIT, bundled in `floorplan/viewer/`) 
 works without internet. `inline_engine=false` / `--cdn` makes a ~110 KB file that loads three.js
 from jsDelivr instead.
 
+The viewer stands the house in a garden under a sky. The sky's colour follows the sun, and it also lights and
+reflects off the model. The sun casts real shadows. Floors, walls and the roof wear their finishes (clay roof
+tiles by default: `set_finish part=roofs`).
+
+Once the plan has a site, the viewer shows a **Sun** panel. A plan gets its site from a `sun_study`, which stores
+the latitude, longitude and time zone on the plan. In the panel you pick a date and drag the time, or press
+*Play the day*: the sun moves as it really would there, from sunrise to sunset. *Eye level* views the house as
+you would walking up to it.
+
+![The viewer at eye level, an afternoon in December](examples/showcase/out/viewer-afternoon.png)
+![The same house at golden hour](examples/showcase/out/viewer-golden-hour.png)
+
+### Showcase: Villa Solstice
+
+[`examples/showcase/build_villa.py`](examples/showcase/build_villa.py) draws a two-storey villa. It uses most of
+what the engine can do:
+
+- curved and bay rooms;
+- a U stair with winders, a lift and a ramp;
+- chajjas over the windows;
+- a compound wall;
+- a hip roof;
+- furniture;
+- its own finishes ([`villa-rules.yaml`](examples/showcase/villa-rules.yaml)).
+
+[`render_villa.py`](examples/showcase/render_villa.py) then writes everything to `examples/showcase/out/`:
+
+- plans, rendered elevations and a section;
+- a roof plan;
+- winter and summer sun studies for Mumbai;
+- the interactive viewer, GLB and IFC.
+
 ## The app (the Studio): your files, rules and materials
 
 The app shows every file you and Claude made, and everything the engine follows. The program serves it
