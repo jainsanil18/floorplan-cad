@@ -208,6 +208,9 @@ aside.chat{border-left:1px solid var(--line);display:grid;grid-template-rows:aut
 body.wide header,body.wide nav.side,body.wide .projbar,body.wide .picks,body.wide aside.chat{display:none}
 body.wide{grid-template-rows:minmax(0,1fr)}
 body.wide main{grid-template-columns:minmax(0,1fr)}
+/* the centre takes the only column (else it sits in an implicit, content-sized column 2), and with the project
+   bar hidden the stage moves up a row: that row must be the tall one */
+body.wide section.center{grid-column:1;grid-template-rows:minmax(0,1fr) auto}
 @media(max-width:900px){main{grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;overflow-y:auto}nav.side,section.center,aside.chat{grid-column:1;border-right:0}section.center{height:60vh}aside.chat{height:70vh}}
 </style>
 </head>
