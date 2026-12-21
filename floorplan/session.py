@@ -794,8 +794,16 @@ class PlanSession:
             out["csv_files"] = write_csv(tables, self.workdir, _slug(self.plan.name))
         return out
 
+    def _need_rooms(self, what: str) -> None:
+        """A plan with only a plot (no rooms yet) has nothing to build in 3D or to cast a shadow: say so plainly
+        instead of failing deep inside the model with an array error."""
+        if not self.plan.rooms:
+            raise ValueError(f"{what} needs at least one room: this plan has only its plot so far. Add rooms first; the plot, "
+                             "road and north arrow show on the 2D preview and export.")
+
     def sun_study(self, latitude: float, longitude: float, date: str, times: list[str], utc_offset: float | None = None,
                   north_deg: float = 0.0, path: str | None = None) -> dict:
+        self._need_rooms("A sun study")
         from .sun import render_png, sun_study
 
         out = sun_study(self.plan, self.rules, latitude, longitude, date, times, utc_offset, north_deg)
@@ -967,6 +975,7 @@ class PlanSession:
     def preview_3d(self, view: str = "dollhouse", cut_height_mm: float | None = None, path: str | None = None,
                    storey: int | str | None = None) -> Path:
         """cut_height_mm is measured from the floor of `storey` (default: the ground floor)."""
+        self._need_rooms("The 3D preview")
         if view not in VIEWS:
             raise ValueError(f"view must be one of {sorted(VIEWS)}")
         if cut_height_mm is not None and cut_height_mm <= 0:
@@ -982,6 +991,7 @@ class PlanSession:
         return render_png_3d(model, p, view=view, title=f"{self.plan.name}{cut}")
 
     def export_3d(self, fmt: str = "html", path: str | None = None, force: bool = False, inline_engine: bool = True) -> dict:
+        self._need_rooms("The 3D export")
         s = self.check()
         if not s["ok"] and not force:
             return {"exported": False, "reason": f"{s['error_count']} rule errors; fix them or pass force=true", "errors": s["errors"]}
@@ -1004,6 +1014,7 @@ class PlanSession:
 
     def open_3d(self, path: str | None = None) -> dict:
         """Write the interactive 3D viewer and open it in the default browser. Viewing is never blocked by rule errors."""
+        self._need_rooms("The 3D viewer")
         s = self.check()
         p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-3d.html"
         export_html(self.plan, self.rules, p, rules_name=self._rules_name())

@@ -56,7 +56,8 @@ def door_default_width(plan: Plan, rules: dict, room_a: str, room_b: str) -> flo
 def validate(plan: Plan, rules: dict) -> list[Issue]:
     """Every rule: per-storey checks on each floor, then checks across the whole building."""
     if not plan.rooms:
-        return [Issue("error", "empty", "plan", "the plan has no rooms")]
+        return [Issue("warning" if plan.plot_w and plan.plot_h else "error", "empty", "plan",
+                       "the plan has no rooms yet" if plan.plot_w and plan.plot_h else "the plan has no rooms")]
     issues: list[Issue] = []
     n = storey_count(plan)
     for s in range(n):
@@ -89,7 +90,8 @@ def _storey_issues(plan: Plan, rules: dict, storey: int, whole: Plan) -> list[Is
     warn = lambda rule, where, msg: issues.append(Issue("warning", rule, where, msg))  # noqa: E731
 
     if not plan.rooms:
-        return [Issue("error", "empty", "plan", "the plan has no rooms")]
+        return [Issue("warning" if plan.plot_w and plan.plot_h else "error", "empty", "plan",
+                       "the plan has no rooms yet" if plan.plot_w and plan.plot_h else "the plan has no rooms")]
 
     known = set(rules.get("room_types", {}))
     ext = rules["walls"]["exterior_mm"]

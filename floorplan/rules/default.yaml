@@ -18,6 +18,7 @@ drawing:
 # Site rules, checked when the plan has a plot (new_plan plot_w, plot_h). 0 or null = no limit.
 site:
   front: S              # which side of the plot faces the road; left and right are as seen from the road
+  road_width_mm: 6000   # the road along the front side, as drawn on the site plan
   setbacks_mm: { front: 0, rear: 0, left: 0, right: 0 }   # clear distance from each plot edge to the outer wall face
   max_fsi: null         # floor space index (FAR): built-up area of all storeys / plot area, e.g. 1.75
   max_coverage_pct: null  # ground floor's built-up area as a % of the plot, e.g. 60

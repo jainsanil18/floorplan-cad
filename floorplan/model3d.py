@@ -59,6 +59,8 @@ class Model3D:
     @property
     def bounds(self) -> np.ndarray:
         b = np.array([p.mesh.bounds for p in self.parts if len(p.mesh.faces)])
+        if b.ndim != 3:  # nothing built (a plan with no rooms): an empty box, not an array error
+            return np.zeros((2, 3))
         return np.array([b[:, 0].min(axis=0), b[:, 1].max(axis=0)])
 
     def label_storey(self) -> int:

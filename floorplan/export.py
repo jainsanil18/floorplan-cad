@@ -308,6 +308,10 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         mt = msp.add_mtext(text.replace("\n", "\\P"), dxfattribs={"layer": L["labels"], "style": "PLAN", "char_height": h})
         mt.set_location(label_point(plan, r, rules), attachment_point=5)
 
+    # --- the plot: outline, setbacks, road, north and its sizes (also when no room is drawn yet) ----
+    if plan.plot_w and plan.plot_h:
+        _draw_site(msp, plan, L, rules)
+
     # --- dimensions -------------------------------------------------------------
     fp = footprint(plan)
     if fp:
@@ -325,11 +329,7 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
         for x, y, text in level_tags(plan, whole, rules, storey):
             _level_tag(msp, x, y, text, L, rules)
 
-        # --- plot line and title --------------------------------------------------
-        if plan.plot_w and plan.plot_h:
-            msp.add_lwpolyline([(0, 0), (plan.plot_w, 0), (plan.plot_w, plan.plot_h), (0, plan.plot_h)], close=True, dxfattribs={"layer": L["plot"]})
-            _draw_setbacks(msp, plan, L, rules)
-
+        # --- title --------------------------------------------------------------
         if rules["drawing"].get("title_block", True):
             carpet = sum(clear_area_m2(plan, r, rules) for r in plan.rooms)
             built = sum(p.area for p in polys(unary_union([r.poly() for r in plan.rooms]).buffer(ext / 2, join_style="mitre"))) / 1e6
@@ -350,6 +350,8 @@ def _draw_storey(doc, msp, plan: Plan, whole: Plan, storey: int, L: dict, rules:
                              + f"   ·   HEIGHT {site['height_mm'] / 1000:.2f} m")
             th = rules["text"]["title_height_mm"] * scale
             ty = y1 - max_reach(rules) - dcfg["row_gap_mm"] * scale - th  # level with the other storeys' titles
+            if plan.plot_w and plan.plot_h:  # keep the title clear of the road and the plot's own dimensions
+                ty = min(ty, _site_bottom(rules) - th * 1.5)
             mt = msp.add_mtext(lines[0], dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th})
             mt.set_location((x1 - reach(rules, chains, "W"), ty), attachment_point=1)
             mt = msp.add_mtext("\\P".join(lines[1:]), dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": th * 0.45})
@@ -375,6 +377,73 @@ def _draw_opening_tags(msp, plan: Plan, geo, L: dict, rules: dict) -> None:
         at = line_at(o, mid, sign * (t / 2 + th * 0.9))
         mt = msp.add_mtext(item.id, dxfattribs={"layer": L["doors"] if not isinstance(item, Window) else L["windows"], "style": "PLAN", "char_height": th})
         mt.set_location(at, attachment_point=5)
+
+
+def _site_bottom(rules: dict) -> float:
+    """The lowest y the site drawing reaches (road on the south side, or the plot's dimensions and north arrow)."""
+    scale = rules["drawing"]["scale"]
+    cfg = rules.get("site") or {}
+    if str(cfg.get("front") or "S").upper() == "S":
+        return -float(cfg.get("road_width_mm") or 6000)
+    return -22 * scale
+
+
+def _draw_site(msp, plan: Plan, L: dict, rules: dict) -> None:
+    """The plot as the site plan shows it: its outline, the setbacks, the road on the front side, a north arrow and the
+    plot's two sizes. A plan with no rooms yet is just this, so it must draw without anything built on it."""
+    W, H = float(plan.plot_w), float(plan.plot_h)
+    scale = rules["drawing"]["scale"]
+    th = 2.0 * scale
+    plot = {"layer": L["plot"]}
+    msp.add_lwpolyline([(0, 0), (W, 0), (W, H), (0, H)], close=True, dxfattribs=plot)
+    _draw_setbacks(msp, plan, L, rules)
+
+    cfg = rules.get("site") or {}
+    front = str(cfg.get("front") or "S").upper()
+    if front not in ("N", "S", "E", "W"):
+        front = "S"
+    rw = float(cfg.get("road_width_mm") or 6000)
+    road, rot, mid = {
+        "S": ((0, -rw, W, 0), 0, (W / 2, -rw / 2)), "N": ((0, H, W, H + rw), 0, (W / 2, H + rw / 2)),
+        "W": ((-rw, 0, 0, H), 90, (-rw / 2, H / 2)), "E": ((W, 0, W + rw, H), 90, (W + rw / 2, H / 2)),
+    }[front]
+    x0, y0, x1, y1 = road
+    msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs=plot)
+    mt = msp.add_mtext("ROAD", dxfattribs={**plot, "style": "PLAN", "char_height": th * 1.5, "rotation": rot})
+    mt.set_location(mid, attachment_point=5)
+
+    # the plot's sizes, on the sides away from the road
+    off = 8 * scale
+    dims = {"layer": L["dims"]}
+    hy = H + off if front == "S" else -off
+    vx = W + off if front == "W" else -off
+    d1 = msp.add_linear_dim(base=(W / 2, hy), p1=(0, 0 if hy < 0 else H), p2=(W, 0 if hy < 0 else H), dimstyle="PLAN", dxfattribs=dims,
+                            text=ftin(W) if feet(rules) else "<>")
+    d1.render()
+    d2 = msp.add_linear_dim(base=(vx, H / 2), p1=(0 if vx < 0 else W, 0), p2=(0 if vx < 0 else W, H), angle=90, dimstyle="PLAN",
+                            dxfattribs=dims, text=ftin(H) if feet(rules) else "<>")
+    d2.render()
+
+    # north arrow, at the corner away from the road
+    nx = (W + 14 * scale) if front != "E" else -14 * scale
+    ny = (H + 14 * scale) if front != "N" else -14 * scale
+    a = math.radians(float((plan.location or {}).get("north_deg", 0.0)))
+    ux, uy = math.sin(a), math.cos(a)
+    s = 5 * scale
+    msp.add_circle((nx, ny), s, dxfattribs=plot)
+    msp.add_line((nx - ux * s, ny - uy * s), (nx + ux * s, ny + uy * s), dxfattribs=plot)
+    _arrow(msp, (nx - ux * s, ny - uy * s), (nx + ux * s, ny + uy * s), L["plot"], s * 0.5)
+    mt = msp.add_mtext("N", dxfattribs={**plot, "style": "PLAN", "char_height": th * 1.5})
+    mt.set_location((nx + ux * s * 1.9, ny + uy * s * 1.9), attachment_point=5)
+
+    if not plan.rooms:  # nothing built yet: the title block still says what this is
+        lines = [plan.name.upper(),
+                 f"SITE PLAN   ·   SCALE 1:{scale}   ·   PLOT {W / 1000:.1f} x {H / 1000:.1f} m ({W * H / 1e6:.1f} m²)"
+                 f"   ·   ROAD ON THE {front} SIDE   ·   {dt.date.today():%d %b %Y}"]
+        ty = _site_bottom(rules) - 6 * scale
+        t0 = rules["text"]["title_height_mm"] * scale
+        msp.add_mtext(lines[0], dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": t0}).set_location((0, ty), attachment_point=1)
+        msp.add_mtext(lines[1], dxfattribs={"layer": L["title"], "style": "PLAN", "char_height": t0 * 0.45}).set_location((0, ty - t0 * 1.6), attachment_point=1)
 
 
 def _draw_setbacks(msp, plan: Plan, L: dict, rules: dict) -> None:
