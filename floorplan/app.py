@@ -15,7 +15,7 @@ import shutil
 import sys
 from pathlib import Path
 
-VERSION = "0.3.7"
+VERSION = "0.3.8"
 SERVER_KEY = "floorplan-cad"
 
 
