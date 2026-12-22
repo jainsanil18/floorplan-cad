@@ -188,7 +188,8 @@ def _data_url(s: str) -> bytes:
 class Studio:
     def __init__(self, plan_file: str | None = None):
         self.plan_file = plan_file
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()  # the open project, its rules and materials: held briefly
+        self.draw = threading.Lock()  # one drawing at a time, apart from the lock above: a drawing takes seconds
         self.project: str | None = None
         self.editing_rules = DEFAULT_RULES_NAME  # the rules file open on the library's Rules files page
         last = settings().get("last_project")
@@ -203,8 +204,7 @@ class Studio:
         if pid:
             set_project(PJ.folder(pid))
             self.project = pid
-            plans = [f for g in PJ.files(pid) for f in g["files"] if f["kind"] == "plan"]
-            self.plan_file = str(LIB.root() / plans[0]["path"]) if plans else None
+            self.plan_file = self._first_plan()
         else:
             set_project(None)
             self.project = None
@@ -223,7 +223,13 @@ class Studio:
     def rules(self) -> dict:
         return load_rules()
 
+    def _first_plan(self) -> str | None:
+        plans = [f for f in (f for g in self.project_files() for f in g["files"]) if f["kind"] == "plan"]
+        return str(LIB.root() / plans[0]["path"]) if plans else None
+
     def plan(self) -> Plan | None:
+        if self.project and not (self.plan_file and Path(self.plan_file).exists()):
+            self.plan_file = self._first_plan()  # the project was empty when it was opened, and Claude has drawn it since
         if self.plan_file and Path(self.plan_file).exists():
             return Plan.load(self.plan_file)
         return None
@@ -278,6 +284,7 @@ class Studio:
             "plan": {"file": self.plan_file, "rel": self._rel(self.plan_file) if plan else None,
                      "name": plan.name if plan else None},
             "units": units(), "sidebar": settings().get("sidebar", "open"),
+            "chat_width": settings().get("chat_width", 0),
             "files": {"rules": str(rules_file(self.editing_rules)), "folder": str(studio_dir()), "plans_folder": str(workdir())},
             "claude": claude_status(),
         }
@@ -345,12 +352,16 @@ class Studio:
 
     # ---- pages --------------------------------------------------------------------------------
     def viewer(self, plan_rel: str | None = None) -> str:
+        """The live 3D page. Takes the locks itself: what to show under one, the slow building under the other."""
         from ..viewer import viewer_page
 
-        rules = self.rules()
-        plan = Plan.load(LIB.resolve(plan_rel)) if plan_rel else self.plan() or Plan.load(SAMPLE)
-        return viewer_page(plan, rules, rules_name=PJ.info(self.project)["rules"] if self.project else "Library",
-                           texture_url=self.texture_url, extra={"keep_camera": not plan_rel})
+        with self.lock:
+            rules = self.rules()
+            plan = Plan.load(LIB.resolve(plan_rel)) if plan_rel else self.plan() or Plan.load(SAMPLE)
+            name = PJ.info(self.project)["rules"] if self.project else "Library"
+        with self.draw:
+            return viewer_page(plan, rules, rules_name=name, texture_url=self.texture_url,
+                               extra={"keep_camera": not plan_rel, "embed": True})
 
 
 def claude_status() -> dict:
@@ -401,12 +412,14 @@ def make_handler(studio: Studio, port_ref: list):
             host = (self.headers.get("Host") or "").lower()
             return host in (f"127.0.0.1:{port_ref[0]}", f"localhost:{port_ref[0]}")
 
-        def _send(self, code: int, body: bytes, ctype: str, cache: bool = False) -> None:
+        def _send(self, code: int, body: bytes, ctype: str, cache: bool = False, save_as: str = "") -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "max-age=86400" if cache else "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if save_as:
+                self.send_header("Content-Disposition", f'attachment; filename="{save_as}"')
             self.end_headers()
             self.wfile.write(body)
 
@@ -443,13 +456,14 @@ def make_handler(studio: Studio, port_ref: list):
                     from ..viewer import dxf_viewer_page
 
                     with studio.lock:
-                        page = dxf_viewer_page(LIB.resolve(q["dxf"]), studio.rules().get("units", "m"))
+                        dxf, units_ = LIB.resolve(q["dxf"]), studio.rules().get("units", "m")
+                    with studio.draw:
+                        page = dxf_viewer_page(dxf, units_, embed=True)
                     if page is None:
                         return self._send(404, b"this DXF has no 3D parts", "text/plain")
                     return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
                 if url.path == "/viewer":
-                    with studio.lock:
-                        return self._send(200, studio.viewer(q.get("plan")).encode("utf-8"), "text/html; charset=utf-8")
+                    return self._send(200, studio.viewer(q.get("plan")).encode("utf-8"), "text/html; charset=utf-8")
                 if url.path == "/file":
                     return self._send(200, (HERE / "file.html").read_bytes(), "text/html; charset=utf-8")
                 if url.path == "/api/files":  # the open project's files; ?scope=other: files in no project
@@ -463,10 +477,13 @@ def make_handler(studio: Studio, port_ref: list):
                     return self._json({"folder": str(LIB.root()), "project": studio.project, "groups": groups})
                 if url.path == "/api/file":
                     with studio.lock:
-                        return self._json(LIB.describe(LIB.resolve(q["path"])))
+                        p, rules = LIB.resolve(q["path"]), studio.rules()
+                    return self._json(LIB.describe(p, rules))
                 if url.path == "/api/file/picture":
                     with studio.lock:
-                        pic = LIB.picture(LIB.resolve(q["path"]), q.get("view", "dollhouse"), vector=q.get("fmt") == "svg")
+                        p, rules = LIB.resolve(q["path"]), studio.rules()
+                    with studio.draw:
+                        pic = LIB.picture(p, q.get("view", "dollhouse"), vector=q.get("fmt") == "svg", rules=rules)
                     if pic is None:
                         return self._send(404, b"no picture for this file", "text/plain")
                     ctype = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml"}.get(pic.suffix.lower(), "image/png")
@@ -474,6 +491,16 @@ def make_handler(studio: Studio, port_ref: list):
                 if url.path == "/raw":
                     p = LIB.resolve(q["path"])
                     return self._raw(p, download="download" in q)
+                if url.path == "/api/file/cad2d":  # the plan's drawing as a DXF, downloaded, not saved
+                    from .. import cad3d
+                    from ..export import build_dxf_for_export
+
+                    p = LIB.resolve(q["path"])
+                    with studio.lock:
+                        plan, rules = Plan.load(p), studio.rules()
+                    with studio.draw:
+                        body = cad3d.dxf_bytes(build_dxf_for_export(plan, rules))
+                    return self._send(200, body, "application/dxf", save_as=f"{LIB._slug(plan.name) or 'plan'}.dxf")
                 if url.path == "/api/file/cad3d":  # the 3D model as a CAD file (DXF), downloaded, not saved
                     from .. import cad3d
                     from ..model3d import build_model3d
@@ -488,15 +515,7 @@ def make_handler(studio: Studio, port_ref: list):
                             doc, name = cad3d.glb_doc(p), LIB._slug(p.stem) or "model"
                         else:
                             raise ValueError("this file has no 3D model to turn into a CAD file")
-                    body = cad3d.dxf_bytes(doc)
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/dxf")
-                    self.send_header("Content-Disposition", f'attachment; filename="{name}-3d.dxf"')
-                    self.send_header("Content-Length", str(len(body)))
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self.wfile.write(body)
-                    return None
+                    return self._send(200, cad3d.dxf_bytes(doc), "application/dxf", save_as=f"{name}-3d.dxf")
                 if url.path == "/api/rules/download":
                     name = q.get("name") or studio.editing_rules
                     if name not in rules_names():
@@ -639,6 +658,8 @@ def make_handler(studio: Studio, port_ref: list):
                             changes["units"] = body["units"]
                         if body.get("sidebar") in ("open", "closed"):
                             changes["sidebar"] = body["sidebar"]
+                        if "chat_width" in body:  # the Claude panel, in pixels; 0 is the usual width
+                            changes["chat_width"] = max(0, min(int(body["chat_width"]), 4000))
                         save_settings(**changes)
                     elif path == "/api/finish":
                         studio.set_finish(body["slot"], body.get("material"), body.get("room_type"))

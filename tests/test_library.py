@@ -3,6 +3,7 @@ rules shared as a file, and Claude's list_files / view_file tools."""
 
 import asyncio
 import json
+import re
 import shutil
 import sys
 import urllib.error
@@ -48,6 +49,43 @@ def test_files_are_grouped_by_plan(plans):
     assert [f["path"] for f in house["files"]] == ["house.json", "house.dxf", "out/two-storey-house.glb"]
     assert "notes" in groups and not any("Studio" in f["path"] for g in groups.values() for f in g["files"])
     assert LIB.sibling_plan(plans / "out" / "two-storey-house.glb") == plans / "house.json"
+
+
+def test_files_are_labelled_in_plain_words(plans):
+    from floorplan.cad3d import export_dxf3d
+    from floorplan.model3d import build_model3d
+
+    export_dxf3d(build_model3d(Plan.load(HOUSE), load_rules()), plans / "two-storey-house-3d.dxf")
+    shutil.copy(plans / "two-storey-house-3d.dxf", plans / "house-model.dxf")  # told by what is in it, not by its name
+    for name in ("house.png", "house-3d-dollhouse.png", "house-3d-south.png", "house-drawing.png", "house-3d.html", "house.ifc",
+                 "two-storey-house-south-render.png", "two-storey-house-a.dxf", "two-storey-house-sun-2026-12-21.dxf",
+                 "house-rooms.csv", "out/house.png"):
+        (plans / name).write_text("", encoding="utf-8")
+    house = next(g for g in LIB.list_files() if g["group"] == "house")
+    labels = {f["path"]: f["label"] for f in house["files"]}
+    assert labels == {
+        "house.json": "2D and 3D plan", "house.dxf": "2D DXF", "two-storey-house-3d.dxf": "3D DXF", "house-model.dxf": "3D DXF · Model",
+        "house.png": "2D picture", "house-3d-dollhouse.png": "3D picture", "house-3d-south.png": "3D picture · South side",
+        "house-drawing.png": "2D picture · Imported drawing", "house-3d.html": "3D web page", "house.ifc": "BIM model (IFC)",
+        "two-storey-house-south-render.png": "2D picture · South elevation · in colour", "two-storey-house-a.dxf": "2D DXF · Section A",
+        "two-storey-house-sun-2026-12-21.dxf": "2D DXF · Sun study", "house-rooms.csv": "Table (CSV) · Rooms",
+        "out/two-storey-house.glb": "3D model (GLB)"} | ({"out/house.png": labels["out/house.png"]} if "out/house.png" in labels else {})
+    assert len(set(labels.values())) == len(labels)  # never two the same
+
+
+def test_a_dxf_is_drawn_fast_in_colour_and_in_black(plans, monkeypatch):
+    """The app draws DXFs with ezdxf's own SVG writer; matplotlib took six to thirty seconds a file."""
+    import floorplan.importer as importer
+
+    monkeypatch.setattr(importer, "drawing_picture", lambda *a, **k: pytest.fail("drawn the slow way"))
+    colour = LIB.picture(plans / "house.dxf", vector=True).read_text(encoding="utf-8")
+    black = LIB.picture(plans / "house.dxf", "bw", vector=True).read_text(encoding="utf-8")
+
+    def used(svg):  # the colours in it, apart from the white page
+        return {c.lower() for c in re.findall(r"#[0-9a-fA-F]{6}", svg)} - {"#ffffff"}
+
+    assert "<svg" in colour and len(used(colour)) > 3
+    assert "<svg" in black and used(black) == {"#000000"}
 
 
 def test_paths_stay_in_the_plans_folder(plans):

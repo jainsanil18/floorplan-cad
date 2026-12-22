@@ -94,7 +94,7 @@ def list_files() -> list[dict]:
     for p in _walk(base):
         st = p.stat()
         files.append({"path": rel(p), "name": p.name, "kind": kind_of(p), "size": st.st_size,
-                      "modified": dt.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"), "_t": st.st_mtime})
+                      "modified": dt.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="milliseconds"), "_t": st.st_mtime})
     plans = {f["path"][:-5]: _plan_name(base / f["path"]) for f in files if f["kind"] == "plan"}
     plans = {k: v for k, v in plans.items() if v}
     groups: dict[str, dict] = {}
@@ -117,8 +117,74 @@ def list_files() -> list[dict]:
         g["files"].sort(key=lambda f: (order.index(f["kind"]) if f["kind"] in order else 99, f["name"]))
         for f in g["files"]:
             f.pop("_t", None)
+        _add_labels(g, base)
         g.pop("_t", None)
     return out
+
+
+# ---- what a file is, in plain words: the app shows this instead of the file's name -------------------------
+SIDES = {"south": "South elevation", "north": "North elevation", "east": "East elevation", "west": "West elevation",
+         "elevations": "Elevations", "sections": "Sections", "roof": "Roof plan"}
+
+
+@functools.lru_cache(maxsize=512)
+def _has_meshes(path: str, mtime_ns: int) -> bool:
+    """Is a DXF a 3D model? Looks for 3D parts in the text of the file: reading it properly takes seconds."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return False
+    return re.search(rb"\n\s*0\r?\n(?:MESH|3DFACE)\r?\n", data[max(data.find(b"\nENTITIES"), 0):]) is not None
+
+
+def _label(p: Path, bases: list[str]) -> str:
+    """"2D DXF", "3D picture", "2D DXF · South elevation": the kind of file, and what else its name says once the
+    plan's own name (bases) is taken off."""
+    kind, ext = kind_of(p), p.suffix.lower()
+    stem = p.stem
+    rest = next((stem[len(b):] for b in sorted(bases, key=len, reverse=True) if stem.lower().startswith(b.lower())), stem)
+    rest = rest.strip("-_ ")
+    three_d = re.match(r"3d(?![a-z0-9])[-_ ]*", rest, re.I)
+    if three_d:
+        rest = rest[three_d.end():]
+    colour = re.search(r"(?:^|[-_ ])render$", rest, re.I)
+    if colour:
+        rest = rest[:colour.start()]
+    if kind == "plan":
+        what = "2D and 3D plan"
+    elif ext == ".dxf":
+        what = "3D DXF" if _has_meshes(str(p), p.stat().st_mtime_ns) else "2D DXF"
+    elif ext == ".dwg":
+        what = "DWG"
+    elif kind == "picture":
+        what = "3D picture" if three_d else "2D picture"
+        if three_d and rest.lower().startswith("dollhouse"):
+            rest = ""  # the usual view: nothing to add
+    else:
+        what = {"3D viewer": "3D web page", "3D model": "3D model (GLB)", "BIM model": "BIM model (IFC)", "document": "PDF",
+                "rules": "Rules file"}.get(kind) or ("Table (CSV)" if ext == ".csv" else f"{ext[1:].upper()} file" if ext else "File")
+    low = rest.lower()
+    if low == "drawing" and kind == "picture":
+        rest = "Imported drawing"
+    elif low.startswith("sun-"):
+        rest = "Sun study"
+    elif low in SIDES:
+        rest = f"{low.title()} side" if three_d else SIDES[low]
+    elif len(rest) == 1 and rest.isalpha():
+        rest = f"Section {rest.upper()}"
+    else:
+        rest = re.sub(r"[-_]+", " ", rest)
+        rest = rest[:1].upper() + rest[1:]
+    return " · ".join(x for x in (what, rest, "in colour" if colour else "") if x)
+
+
+def _add_labels(group: dict, base: Path) -> None:
+    bases = [group["group"].rpartition("/")[2]] + ([_slug(group["plan"])] if group["plan"] else [])
+    seen: Counter = Counter()
+    for f in group["files"]:
+        label = _label(base / f["path"], [b for b in bases if b])
+        seen[label] += 1
+        f["label"] = label if seen[label] == 1 else f"{label} ({seen[label]})"
 
 
 def _slug(name: str) -> str:
@@ -129,8 +195,9 @@ def _by_name(stem: str, plans: dict[str, str]) -> str | None:
     """The plan whose name a file is named after; with several, the one named like the file's folder."""
     folder, _, base = stem.rpartition("/")
     hits = [k for k, name in plans.items() if _slug(name) == base]
-    if not hits:
-        return None
+    if not hits:  # my-house-south.dxf, my-house-a.dxf: an elevation or section of the plan beside it
+        near = [k for k, name in plans.items() if k.rpartition("/")[0] == folder and _slug(name) and base.startswith(_slug(name) + "-")]
+        return max(near, key=lambda k: len(_slug(plans[k])), default=None)
     return next((k for k in hits if k == folder), None) or next((k for k in hits if k.rpartition("/")[0] == folder), None) or hits[0]
 
 
@@ -148,11 +215,11 @@ def sibling_plan(p: Path) -> Path | None:
 
 # ---- what each file holds --------------------------------------------------------------------------
 
-def describe(p: Path) -> dict:
+def describe(p: Path, rules: dict | None = None) -> dict:
     k = kind_of(p)
     out = {"file": rel(p), "kind": k, "what": LABEL.get(k, "File"), "size_kb": round(p.stat().st_size / 1024, 1)}
     try:
-        out.update(_DESCRIBE.get(k, lambda _p: {})(p))
+        out.update(_plan(p, rules) if k == "plan" else _DESCRIBE.get(k, lambda _p: {})(p))
     except Exception as e:  # noqa: BLE001  (a page for a broken file still shows what it can)
         out["problem"] = f"could not read it: {e}"
     plan = sibling_plan(p) if k != "plan" else None
@@ -161,15 +228,15 @@ def describe(p: Path) -> dict:
     return out
 
 
-def _plan(p: Path) -> dict:
+def _plan(p: Path, rules: dict | None = None) -> dict:
     from .model import Plan, clear_area_m2, storey_count, storey_name
     from .rules import load_rules
     from .validate import summarize, validate
 
-    plan, rules = Plan.load(p), load_rules()
+    plan, rules = Plan.load(p), rules or load_rules()
     s = summarize(validate(plan, rules))
     return {
-        "name": plan.name,
+        "name": plan.name, "plot": [plan.plot_w, plan.plot_h] if plan.plot_w and plan.plot_h else None,
         "storeys": [storey_name(plan, i) for i in range(storey_count(plan))],
         "rooms": [{"name": r.name, "type": r.type, "storey": r.storey, "clear_area_m2": round(clear_area_m2(plan, r, rules), 1)}
                   for r in plan.rooms],
@@ -183,6 +250,13 @@ def _plan(p: Path) -> dict:
 
 
 def _drawing(p: Path) -> dict:
+    st = p.stat()
+    return _read_drawing(str(p), st.st_mtime_ns, st.st_size)
+
+
+@functools.lru_cache(maxsize=256)
+def _read_drawing(path: str, mtime_ns: int, size: int) -> dict:  # time and size in the key: a file saved again is read again
+    p = Path(path)
     if p.suffix.lower() == ".dwg":
         return {"note": "DWG files can't be read directly; save it as DXF to see it here"}
     import ezdxf
@@ -332,10 +406,11 @@ def _cache(p: Path, tag: str, ext: str = ".png") -> Path:
     return d / f"{h}{ext}"
 
 
-def picture(p: Path, view: str = "dollhouse", three_d: bool = False, vector: bool = False) -> Path | None:
+def picture(p: Path, view: str = "dollhouse", three_d: bool = False, vector: bool = False,
+            rules: dict | None = None) -> Path | None:
     """A PNG that shows the file: the plan drawn (or in 3D), a CAD drawing rendered, a 3D file's plan in 3D,
     a picture itself. vector=True draws a 2D drawing or plan as SVG instead, sharp at any size (the app's pages;
-    Claude's view_file needs a PNG)."""
+    Claude's view_file needs a PNG). rules: already loaded ones, so drawing needs nothing the app may change meanwhile."""
     k = kind_of(p)
     if k == "picture":
         return p
@@ -353,11 +428,16 @@ def picture(p: Path, view: str = "dollhouse", three_d: bool = False, vector: boo
                 render3d(model, out, view=view, title=p.stem, labels=False)
             return out
         style = "bw" if view == "bw" else "color"  # the file's own colours, or black lines on white
-        out = _cache(p, f"dxf2-{style}", ".svg" if vector else ".png")  # dxf2: cropped tight
+        out = _cache(p, f"dxf3-{style}" if vector else f"dxf2-{style}", ".svg" if vector else ".png")
         if not out.exists():
-            from .importer import drawing_picture
+            from .importer import _read_doc, drawing_picture
 
-            drawing_picture(p, out, style=style)
+            if vector:  # ezdxf's own writer: a second or less, where matplotlib takes six to thirty
+                from .export import svg_of
+
+                svg_of(_read_doc(p)[1], out, black=style == "bw")
+            else:
+                drawing_picture(p, out, style=style)
         return out
     plan_file = p if k == "plan" else sibling_plan(p) if k in ("3D viewer", "3D model", "BIM model") else None
     if plan_file is None or not _plan_name(plan_file):
@@ -365,15 +445,20 @@ def picture(p: Path, view: str = "dollhouse", three_d: bool = False, vector: boo
     from .model import Plan
     from .rules import load_rules
 
-    plan, rules = Plan.load(plan_file), load_rules()
+    rules = rules or load_rules()
     if k == "plan" and not three_d:
-        out = _cache(plan_file, f"2d-{rules.get('units', 'm')}", ".svg" if vector else ".png")  # labels follow the units
+        # labels follow the units and walls the rules. Named before the plan is read: a save in between then only means
+        # drawing it again, never an old drawing kept under the new save's name
+        look = {k: v for k, v in rules.items() if k not in ("materials", "finishes")}
+        tag = hashlib.sha1(json.dumps(look, sort_keys=True, default=str).encode()).hexdigest()[:10]
+        out = _cache(plan_file, f"2d2-{tag}", ".svg" if vector else ".png")
         if not out.exists():
-            from .export import render_png
+            from .export import render_png, render_svg
 
-            render_png(plan, rules, out)
+            (render_svg if vector else render_png)(Plan.load(plan_file), rules, out)
         return out
     out = _cache(plan_file, f"3d-{view}")
+    plan = Plan.load(plan_file)
     if not out.exists():
         from .model3d import build_model3d
         from .render3d import render_png as render3d

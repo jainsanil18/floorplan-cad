@@ -1,0 +1,13 @@
+{
+ "view": "3d",
+ "build_s": 23.1,
+ "blank_s": 0.0,
+ "page_reloads": 0,
+ "drawings_2d": 0,
+ "models_3d": 5,
+ "worst_api_ms": 756,
+ "frozen_ms": 451,
+ "stalls_ms": 3218,
+ "settled_s": 4.5,
+ "shows_newest": true
+}

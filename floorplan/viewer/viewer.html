@@ -52,6 +52,21 @@ canvas:active{cursor:grabbing}
 #hint{position:absolute;left:16px;right:16px;bottom:12px;font-size:13px;color:var(--mute);pointer-events:none}
 #status{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);padding:16px;text-align:center}
 @media(max-width:760px){body{overflow:auto}main{grid-template-columns:minmax(0,1fr);height:auto}#stage{height:62vh;order:-1}aside{border-right:0;border-top:1px solid var(--line)}}
+/* inside the app: the model fills the view. Only the floors float over it; the rest opens with More */
+.embed{overflow:hidden!important}
+.embed main{grid-template-columns:minmax(0,1fr);height:100%}
+.embed #stage{height:100%;order:0}
+.embed #hint,.embed aside header,.embed .figs,.embed .bar{display:none}
+.embed aside{position:absolute;z-index:2;left:10px;top:10px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);padding:6px;gap:12px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.14)}
+.embed:not(.more) aside{flex-direction:row;gap:6px;align-items:center;overflow:visible}
+.embed:not(.more) aside>:not(#floorset):not(#more){display:none}
+.embed:not(.more) #floorset legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.embed.more aside{width:236px;padding:12px}
+.embed button{min-height:32px;font-size:13px;padding:0 10px}
+.embed aside>#more{flex:none;color:var(--mute)}.embed.more aside>#more{align-self:flex-start;order:-1}
+.embed input[type=range]{height:28px}.embed input[type=date]{min-height:32px;font-size:13px}
+.embed legend,.embed .lab{font-size:12px;margin-bottom:5px}
+.embed #rooms button{padding:4px 6px;gap:7px}.embed .rn,.embed .ra{font-size:12px}
 </style>
 </head>
 <body>
@@ -80,6 +95,12 @@ const M = JSON.parse(document.getElementById('model').textContent);
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+const more = on => { document.body.classList.toggle('more', on); $('more').setAttribute('aria-expanded', on); $('more').textContent = on ? 'Close' : 'More'; };
+if (M.embed) {
+  document.body.classList.add('embed');
+  document.querySelector('aside').insertAdjacentHTML('beforeend', '<button id="more" aria-expanded="false" title="Views, cut height, what to show, rooms">More</button>');
+  $('more').addEventListener('click', () => more(!document.body.classList.contains('more')));
+}
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // --- side panel (works before the engine loads) ---------------------------------
@@ -330,6 +351,22 @@ const grassTex = grassTexture(); grassTex.repeat.set(GR / 6, GR / 6);
 const grass = new THREE.Mesh(new THREE.PlaneGeometry(GR, GR), new THREE.MeshStandardMaterial({map: grassTex, roughness: 1, metalness: 0}));
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(radius * 8, radius * 8), new THREE.ShadowMaterial({opacity: 0.14}));
 for (const g of [grass, ground]) { g.rotation.x = -Math.PI / 2; g.position.set(center.x, lo.y - 0.002, center.z); g.receiveShadow = true; scene.add(g); }
+// the plot on the ground: its edge, and dashed the part that may be built on
+const dashMat = new THREE.MeshBasicMaterial({color: 0xffffff});
+if (M.plot) {
+  const edge = new THREE.MeshBasicMaterial({color: 0xff5a1f}), t = Math.max(0.1, Math.min(M.plot.w, M.plot.d) / 130);
+  const strip = (x0, y0, x1, y1, mat, up) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0), mat);
+    m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, lo.y + up, -(y0 + y1) / 2); scene.add(m);
+  };
+  const box = ([x0, y0, x1, y1], mat, up, dash) => {
+    const line = (a, b, put) => { const n = dash ? Math.max(1, Math.round((b - a) / (dash * 1.7))) : 1, s = (b - a) / n; for (let i = 0; i < n; i++) put(a + i * s, a + i * s + (dash ? s / 1.7 : s)); };
+    for (const y of [y0, y1]) line(x0, x1, (a, b) => strip(a, y - t / 2, b, y + t / 2, mat, up));
+    for (const x of [x0, x1]) line(y0, y1, (a, b) => strip(x - t / 2, a, x + t / 2, b, mat, up));
+  };
+  box([0, 0, M.plot.w, M.plot.d], edge, 0.012);
+  if (M.plot.inner) box(M.plot.inner, dashMat, 0.02, 0.6);
+}
 const fog = new THREE.Fog(0xffffff, radius * 5, radius * 19);  // the lawn is gone into the haze before its edge
 
 // the sun: where it is in the sky (the NOAA solar formulas, as the sun study uses), at the site's place and time
@@ -451,6 +488,7 @@ $('toggles').addEventListener('click', e => {
 function outdoors() {
   sky.visible = grass.visible = show.outdoors;
   ground.visible = !show.outdoors && show.shadows;
+  dashMat.color.set(show.outdoors ? 0xffffff : 0x777777);
   scene.fog = show.outdoors ? fog : null;
   theme();
 }
@@ -485,7 +523,8 @@ function setCut(v) {
   for (const b of $('floors').children) b.setAttribute('aria-pressed', b.dataset.f === (full ? 'all' : String(here.index)) && (full || Math.abs(v - floorCut(here)) < 0.03));
   dirty = true;
 }
-cutEl.addEventListener('input', () => setCut(+cutEl.value));
+let cutMoved = false;  // by the person: a newer model of the same plan keeps it (see floorplanRestore)
+cutEl.addEventListener('input', () => { cutMoved = true; setCut(+cutEl.value); });
 setCut(cut);
 if (multi) {
   $('floorset').hidden = false;
@@ -497,7 +536,7 @@ function toFloor(f) {
   cutEl.value = v; setCut(v);
   if (!touched) go({ty: aim()});
 }
-$('floors').addEventListener('click', e => { const b = e.target.closest('button'); if (b) toFloor(b.dataset.f); });
+$('floors').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { cutMoved = true; toFloor(b.dataset.f); } });
 
 function focusRoom(i) {
   selected = i;
@@ -622,6 +661,8 @@ function frame(now) {
     if (lastT) { playH += (now - lastT) / 1200; if (playH > 20.5) playH = 4.5; $('stime').value = playH; applySun(); }
     lastT = now;
   }
+  if (closed) return;
+  if (!compiled) return requestAnimationFrame(frame);
   if (envDue && show.outdoors) bakeEnv();
   sky.position.copy(cam.position);
   if (anim) {
@@ -634,7 +675,40 @@ function frame(now) {
   if (dirty && renderer.domElement.clientWidth > 0 && renderer.domElement.clientHeight > 0) { place(); renderer.render(scene, cam); labels(); dirty = false; }
   requestAnimationFrame(frame);
 }
+// the graphics driver takes a second or two to compile the materials. Waiting for it in the first frame froze the whole
+// window (the app's too, which shows this page inside it), so it compiles in the background and drawing starts after.
+let compiled = false;
+if (envDue && show.outdoors) bakeEnv();  // the materials compile for the light they are drawn in
+place();
+window.floorplanReady = (async () => {
+  const cutBy = o => [o.material].flat().some(m => m?.clippingPlanes?.length), all = [];
+  scene.traverse(o => { if (o.material) all.push(o); });
+  const compile = list => renderer.compileAsync({traverse: f => list.forEach(f), traverseVisible() {}}, cam, scene);
+  await compile(all.filter(o => !cutBy(o)));
+  // three compiles for the number of cut planes of whatever was drawn last: draw a speck that is cut, then compile the cut ones
+  const speck = new THREE.Mesh(new THREE.PlaneGeometry(1e-6, 1e-6), new THREE.MeshBasicMaterial({clippingPlanes: [clip]}));
+  speck.frustumCulled = false;
+  renderer.render(new THREE.Scene().add(speck), cam);
+  await compile(all.filter(cutBy));
+  speck.geometry.dispose(); speck.material.dispose();
+})().catch(e => console.warn('compiling in the background failed', e)).then(() => { compiled = dirty = true; });
 requestAnimationFrame(frame);
+
+// the app puts a newer model of the same plan in this one's place while Claude builds: it carries on from the same
+// place, cut and switches. A view nobody moved is fitted to the new model instead, since the house may have grown.
+// this model's graphics memory goes back at once; left to the browser, a long build piled up old models
+let closed = false;
+window.floorplanClose = () => { closed = true; sizer.disconnect(); renderer.dispose(); renderer.forceContextLoss(); };
+window.floorplanState = () => ({cv: {...cv}, touched, cut, whole: cut >= H - 0.001, cutMoved, show: {...show}, busy: ptrs.size > 0 || !!anim, more: document.body.classList.contains('more')});
+window.floorplanRestore = s => {
+  for (const b of $('toggles').children) if (s.show[b.dataset.k] !== undefined && s.show[b.dataset.k] !== show[b.dataset.k]) b.click();
+  if (s.cutMoved) { cutMoved = true; const c = s.whole ? H : Math.min(s.cut, H); cutEl.value = c; setCut(c); }
+  if (s.more) more(true);
+  anim = null; touched = s.touched;
+  Object.assign(cv, s.touched ? s.cv : {az: s.cv.az, el: s.cv.el, ty: aim()});
+  if (!s.touched) cv.dist = fit();
+  dirty = true;
+};
 }
 </script>
 </body>

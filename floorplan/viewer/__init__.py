@@ -21,6 +21,7 @@ from ..model import Plan, clear_area_m2
 from ..model import elevation
 from ..model3d import SLOT, build_model3d
 from ..model import room_type_rules
+from ..site import setback_by_side
 from ..stairs import stair_geoms
 
 HERE = Path(__file__).parent
@@ -73,6 +74,15 @@ def _fallback(rules: dict, plan: Plan, p) -> list:
 def model_json(plan: Plan, rules: dict, rules_name: str = "defaults", texture_url=None, all_materials: bool = False) -> dict:
     m = build_model3d(plan, rules)
     lo, hi = m.bounds
+    plot, top = None, m.top
+    if plan.plot_w and plan.plot_h:  # its edge, and the part inside the setbacks, are drawn on the ground
+        W, D, sb = float(plan.plot_w), float(plan.plot_h), setback_by_side(rules)
+        inner = [sb["W"], sb["S"], W - sb["E"], D - sb["N"]]
+        plot = {"w": W / 1000, "d": D / 1000,
+                "inner": [v / 1000 for v in inner] if any(sb.values()) and inner[0] < inner[2] and inner[1] < inner[3] else None}
+    if not np.any(hi - lo):  # nothing built yet: the view is of the plot
+        lo, hi, top = np.zeros(3), np.array([plan.plot_w or 10000.0, plan.plot_h or 10000.0, 3000.0]), max(top, 3000.0)
+    none = _to_three(np.zeros((0, 3, 3)))
     ext = rules["walls"]["exterior_mm"]
     built = sum(unary_union([r.poly() for r in plan.rooms if r.storey == st["index"]])
                 .buffer(ext / 2, join_style="mitre").area for st in m.storeys)
@@ -80,14 +90,16 @@ def model_json(plan: Plan, rules: dict, rules_name: str = "defaults", texture_ur
         "name": plan.name,
         "rules": rules_name,
         "units": rules.get("units", "m"),
-        "height": m.top / 1000,
+        "height": top / 1000, "plot": plot,
         "door_height": rules["model3d"]["door_height_mm"] / 1000,
         "bounds": [[lo[0] / 1000, lo[2] / 1000, -hi[1] / 1000], [hi[0] / 1000, hi[2] / 1000, -lo[1] / 1000]],
         "carpet_m2": round(sum(clear_area_m2(plan, r, rules) for r in plan.rooms), 2),
         "built_m2": round(built / 1e6, 2),
         "storeys": [{"index": st["index"], "name": st["name"], "elevation": st["elevation"] / 1000,
                      "wall_height": st["wall_height"] / 1000,
-                     "caps": {"cut": _to_three(_flat(st["cut"])), "solid": _to_three(_flat(st["solid"]))}} for st in m.storeys],
+                     "caps": {"cut": _to_three(_flat(st["cut"])), "solid": _to_three(_flat(st["solid"]))}} for st in m.storeys]
+        # the page needs a floor to stand on, also before the first room
+        or [{"index": 0, "name": "Ground floor", "elevation": 0, "wall_height": 3, "caps": {"cut": none, "solid": none}}],
         "stairs": len(plan.stairs),
         **look_json(rules, None if all_materials else sorted({p.material for p in m.parts if p.material}
                                                               | {MAT.finish(rules, "stairs")} - {None}), texture_url),
@@ -146,11 +158,13 @@ def dxf_model_json(path: str | Path, units: str = "m") -> dict | None:
     }
 
 
-def dxf_viewer_page(path: str | Path, units: str = "m", inline_engine: bool = True) -> str | None:
+def dxf_viewer_page(path: str | Path, units: str = "m", inline_engine: bool = True, embed: bool = False) -> str | None:
     """The orbitable viewer for a 3D DXF itself, like the HTML viewer export."""
     model = dxf_model_json(path, units)
     if model is None:
         return None
+    if embed:  # inside the app: the model fills the view
+        model["embed"] = True
     data = json.dumps(model, separators=(",", ":")).replace("</", "<\\/")
     engine = base64.b64encode((HERE / "three.module.min.js").read_bytes()).decode() if inline_engine else ""
     page = (HERE / "viewer.html").read_text(encoding="utf-8")

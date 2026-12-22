@@ -31,10 +31,40 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset
 .view.tall iframe{height:78vh}
 .view.full{position:fixed;inset:0;z-index:50;border-radius:0;border:0;background:var(--bg)}
 .view.full iframe{height:calc(100vh - 42px)}
-.view header button{min-height:28px;font-size:13px;padding:0 10px}
+.view header button,.view header a.btn{min-height:28px;font-size:13px;padding:0 10px}
 .view header .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .view header .seg button{border:0;border-radius:0;min-height:26px;color:var(--ink)}
 .view header .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+/* a plan: one view at a time, right under its name */
+.view.plan{height:calc(100vh - 118px);min-height:320px;margin:12px 0 16px}
+.plain main{padding:10px;max-width:none}.plain .top{display:none}
+.plain .view.plan{height:calc(100vh - 20px);margin:0}
+.panes{position:relative;flex:1;min-height:0;display:flex}
+#facts{position:absolute;z-index:3;top:0;right:0;bottom:0;width:min(380px,100%);overflow-y:auto;padding:14px 16px 24px;background:var(--bg);border-left:1px solid var(--line);box-shadow:-12px 0 30px rgba(0,0,0,.10)}
+#facts .stats{margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}#facts .stat{min-width:0}
+#facts .cols{display:block}#facts table{width:100%}
+.menu{position:relative}
+.menu summary{list-style:none;cursor:pointer;min-height:28px;font-size:13px;padding:0 10px;border:1px solid var(--line);border-radius:8px;display:inline-flex;align-items:center}
+.menu summary::-webkit-details-marker{display:none}.menu summary:hover{background:var(--soft)}
+.menu summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.menu div{position:absolute;z-index:5;right:0;top:calc(100% + 6px);width:max-content;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.16)}
+.menu div a{display:block;padding:8px 12px;border-radius:7px;color:var(--ink);text-decoration:none;font-weight:400}.menu div a:hover{background:var(--soft)}
+.view header button[aria-expanded=true]{background:var(--ink);color:var(--bg)}
+.view header .fail{color:var(--bad);margin-left:5px}.view header button[aria-expanded=true] .fail{color:inherit}
+.view.plan header{gap:12px;flex:none}
+.view.plan header .seg button{min-height:32px;padding:0 16px;font-size:14px;font-weight:600}
+.view.plan #live{flex:1;display:flex;align-items:center;gap:8px;overflow:hidden;white-space:nowrap}
+.view.plan #live b{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.view.plan #live i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--acc);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.view.plan #live i{animation:none}}
+.pane{position:relative;flex:1;min-height:0;background:#fff}
+.pane[data-pane="3d"]{background:var(--soft)}
+.pane img,.view.plan .pane iframe{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.pane iframe.next{z-index:0}.pane iframe.now{z-index:1}
+.pane .wait{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:#5f5f5f;font-size:14px;text-align:center;padding:20px}
+.pane[data-pane="3d"] .wait{color:var(--mute)}
+.view.plan.full{height:auto;margin:0}
 h2{font:800 18px/1.1 "Sofia Sans Condensed","Arial Narrow",sans-serif;text-transform:uppercase;letter-spacing:.03em;margin:22px 0 8px}
 table{border-collapse:collapse;font-size:14px}
 th,td{padding:5px 10px;border-bottom:1px solid var(--line);text-align:left}
@@ -74,41 +104,162 @@ const kv = obj => `<table><tbody>${Object.entries(obj).map(([k, v]) => `<tr><td>
 const pic = (label, note, view = '') => `<section class="view"><header>${esc(label)}<span>${esc(note)}</span></header><img alt="${esc(label)}" src="/api/file/picture?path=${enc(path)}${view}" onerror="this.replaceWith(Object.assign(document.createElement('p'),{className:'note',style:'padding:12px',textContent:'No picture for this file.'}))"></section>`;
 const live3d = (plan, note) => `<section class="view tall"><header>3D<span>${esc(note)}</span></header><iframe title="3D view" src="/viewer?plan=${enc(plan)}"></iframe></section>`;
 
+// ---- a plan: 2D or 3D, one at a time. While Claude builds, the app says so (floorplan-live) and the view on screen
+// follows: the old drawing stays until the new one is ready, one drawing is asked for at a time, and saves that
+// come in meanwhile are skipped for the newest. The other view is only drawn when it is looked at.
+let mode = new URLSearchParams(location.search).get('v') === '3d' ? '3d' : '2d';
+let plan = null;                         // {save: the newest save, facts: the one the tables show, any: there is something to draw}
+const any = d => !!(d.rooms?.length || d.plot);  // a plot shows before its first room
+let look = null, looks = 0;              // Claude changed rules or materials: the same save looks different
+const shown = {'2d': null, '3d': null};  // the save each view shows
+let working = false, doing = '', drawing = false, busy = false, wake = null;
+const pane = m => document.querySelector(`[data-pane="${m}"]`);
+const want = () => plan.save + '#' + looks;
+function setMode(m) {
+  if (m === mode) return;
+  mode = m;
+  for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', b.dataset.mode === m);
+  for (const k of ['2d', '3d']) pane(k).hidden = k !== m;
+  if (parent !== window) parent.postMessage({type: 'floorplan-view', view: m}, location.origin);
+  catchUp();
+}
+function status() {
+  const first = shown[mode] === null;
+  $('live').innerHTML = working ? `<i></i><b>${esc(doing || 'Claude is working')}</b>` : drawing && !first ? '<i></i>Drawing the changes…' : '';
+}
+function wait(m, text) {  // words in an empty view; never over a drawing
+  const p = pane(m); let w = p.querySelector('.wait');
+  if (!text) return w?.remove();
+  if (!w) { w = document.createElement('p'); w.className = 'wait'; p.append(w); }
+  w.textContent = text;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rest = ms => new Promise(r => { const t = setTimeout(done, ms); function done() { clearTimeout(t); wake = null; r(); } wake = done; });
+async function draw2d() {
+  const img = new Image(); img.alt = 'The plan, as AutoCAD will show it';
+  img.src = `/api/file/picture?path=${enc(path)}&fmt=svg&s=${enc(want())}`;
+  await img.decode();
+  pane('2d').replaceChildren(img);
+}
+async function draw3d() {
+  const p = pane('3d'), old = p.querySelector('iframe.now'), f = document.createElement('iframe');
+  f.title = '3D view'; f.className = 'next';
+  const loaded = new Promise((ok, no) => { f.onload = ok; setTimeout(() => no(new Error('the 3D view took too long')), 60000); });
+  f.src = `/viewer?plan=${enc(path)}&s=${enc(want())}`;
+  p.prepend(f);
+  try {
+    await loaded;
+    const w = f.contentWindow;
+    if (!f.contentDocument.getElementById('model')) throw new Error('the 3D model could not be made');  // an error, not the 3D page
+    for (let i = 0; !w.floorplanRestore; i++) { if (i > 400) throw new Error('the 3D view did not start'); await sleep(50); }  // its engine starts after the page loads
+    await w.floorplanReady;
+    for (let i = 0; old && i < 200 && old.contentWindow.floorplanState().busy; i++) await sleep(50);  // not while it is being turned
+    if (old) w.floorplanRestore(old.contentWindow.floorplanState());
+    if (!p.hidden) await Promise.race([sleep(1000), new Promise(r => w.requestAnimationFrame(() => w.requestAnimationFrame(r)))]);  // its first picture is there
+    f.className = 'now'; if (old) { old.contentWindow.floorplanClose?.(); old.remove(); } wait('3d', '');
+  } catch (e) { try { f.contentWindow.floorplanClose?.(); } catch {} f.remove(); throw e; }
+}
+async function catchUp() {  // until the view on screen and the tables show the newest save
+  if (busy) return;
+  busy = true;
+  let failed = 0;
+  while (failed < 3 && (shown[mode] !== want() || plan.facts !== want())) {
+    const m = mode, save = want(), t0 = performance.now();
+    try {
+      if (shown[m] !== save) {
+        if (!plan.any) plan.any = any(await api('/api/file?path=' + enc(path)));
+        if (plan.any) {
+          drawing = true; status();
+          if (shown[m] === null) wait(m, m === '2d' ? 'Drawing the plan…' : 'Building the 3D model…');
+          await (m === '2d' ? draw2d() : draw3d());
+          shown[m] = save; drawing = false; status();
+        } else { wait(m, 'Nothing drawn yet. It shows here as Claude draws it.'); shown[m] = save; }
+      }
+      const took = performance.now() - t0;
+      if (plan.facts !== save) {
+        const d = await api('/api/file?path=' + enc(path));
+        if (d.problem) throw new Error(d.problem);
+        plan.facts = save; plan.any = any(d);
+        $('factsbtn').innerHTML = factsLabel(d);
+        const h = facts(d); if (h !== plan.html) $('facts').innerHTML = plan.html = h;
+      }
+      failed = 0;
+      if (working && mode === m) await rest(Math.min(8000, Math.max(700, took * (m === '3d' ? 2.5 : 1.5))));  // leave the computer room to work
+    } catch (e) {  // caught in the middle of a save: the next try reads all of it
+      drawing = false; status();
+      if (++failed === 3) {
+        if (shown[m] === null) wait(m, 'Could not draw it: ' + e.message);
+        else if (!working) $('live').textContent = 'Could not draw the last change: ' + e.message;
+      }
+      if (failed < 3) await sleep(400 * failed);
+    }
+  }
+  busy = false;
+}
+addEventListener('message', e => {
+  if (e.origin !== location.origin || e.data?.type !== 'floorplan-live' || !plan || e.data.path !== path) return;
+  const d = e.data, moved = d.save && d.save !== plan.save;
+  if (moved) plan.save = d.save;
+  if (look !== null && d.look !== look) looks++;
+  look = d.look;
+  const ended = working && !d.working;
+  if (working !== d.working) { working = d.working; $('factsbtn').innerHTML = factsText(); }
+  doing = d.doing || '';
+  status();
+  if (ended && wake) wake();  // finished: show the last of it now
+  catchUp();
+});
+let toFix = 0;  // rule errors; not counted at Claude while it is still building
+const factsLabel = d => { toFix = d.errors.length; return factsText(); };
+const factsText = () => 'Details' + (toFix && !working ? `<span class="fail">${toFix} to fix</span>` : '');
+function facts(d) {
+  const furn = Object.values(d.furniture || {}).reduce((a, b) => a + b, 0);
+  let h = `<div class="stats">${d.plot ? stat(d.plot.map(v => FT ? FTIN(v) : (v / 1000).toFixed(1) + ' m').join(' × '), 'plot') : ''}${stat(d.rooms.length, 'rooms')}${stat(AREA(d.carpet_area_m2), 'carpet area')}${stat(d.storeys.length, d.storeys.length === 1 ? 'storey' : 'storeys')}${stat(d.doors, 'doors')}${stat(d.openings, 'openings')}${stat(d.windows, 'windows')}${stat(d.stairs, 'stairs')}${stat(furn, 'furniture')}${stat(d.errors.length, 'rule errors')}${stat(d.warnings.length, 'warnings')}</div>`;
+  h += `<div class="cols"><div><h2>Rooms</h2><table><thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Clear area</th></tr></thead><tbody>${d.rooms.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.type)}</td><td class="n">${r.storey}</td><td class="n">${AREA(r.clear_area_m2)}</td></tr>`).join('')}</tbody></table></div><div>`;
+  h += `<h2>Rule check</h2>${d.errors.length + d.warnings.length ? `<ul class="issues">${d.errors.map(e => `<li class="e">${esc(e)}</li>`).join('')}${d.warnings.map(w => `<li class="w">${esc(w)}</li>`).join('')}</ul>` : '<p class="note">Every rule passes.</p>'}`;
+  if (furn) h += `<h2>Furniture</h2>${kv(Object.fromEntries(Object.entries(d.furniture).map(([k, v]) => [title(k), v])))}`;
+  return h + `</div></div>`;
+}
+
+const USE = {drawing: 'Opens in AutoCAD, BricsCAD and other CAD programs', '3D viewer': 'Opens in any web browser', '3D model': 'Opens in Blender, on phones and on the web', 'BIM model': 'Opens in Revit and ArchiCAD'};
 async function main() {
   if (!path) { $('page').innerHTML = '<p class="note">Pick a file on the left.</p>'; return; }
   let d, groups;
-  try { [d, groups] = await Promise.all([api('/api/file?path=' + enc(path)), api('/api/files')]); }
+  try { groups = await api('/api/files'); d = await api('/api/file?path=' + enc(path)); }  // the list first: its time says which save this is, at the latest
   catch (e) { $('page').innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
   document.title = `${path.split('/').pop()} · Floorplan CAD`;
   const group = groups.groups.find(g => g.files.some(f => f.path === path));
-  let h = `<div class="top"><div><h1>${esc(d.name || path.split('/').pop())}</h1><div class="kind">${esc(d.what)} · <code>${esc(path)}</code> · ${d.size_kb} KB</div><div id="msg" role="status"></div></div><div class="actions">`;
+  const label = group?.files.find(f => f.path === path)?.label || d.what;
+  let h = `<div class="top"><div><h1 title="${esc(path)}">${esc(label)}</h1><div class="kind" id="kind">${esc(USE[d.kind] || '')}</div><div id="msg" role="status"></div></div><div class="actions">`;
   if (d.kind === '3D viewer') h += `<button data-act="full">Full screen</button>`;
   h += `<a class="btn" href="/raw?path=${enc(path)}&download=1">Download</a>`;
   // the 3D model as a CAD file: from the plan (or the plan a 3D file was made from), or straight from a GLB
   if (d.kind === 'plan' || (['3D viewer', '3D model', 'BIM model'].includes(d.kind) && d.made_from_plan) || (d.kind === '3D model' && path.toLowerCase().endsWith('.glb')))
-    h += `<a class="btn" href="/api/file/cad3d?path=${enc(path)}" title="The 3D model as a DXF for AutoCAD or BricsCAD: a 3D mesh per wall, slab, door and window, a layer per storey and kind, in millimetres">Download 3D as CAD (DXF)</a>`;
+    h += `<a class="btn" href="/api/file/cad3d?path=${enc(path)}" title="The 3D model as a DXF for AutoCAD or BricsCAD: a 3D mesh per wall, slab, door and window, a layer per storey and kind, in millimetres">Download 3D DXF</a>`;
   h += `<button data-act="reveal">Show in folder</button></div></div>`;
   if (group && group.files.length > 1 && window.parent === window) {  // inside the app its file row does this
-    h += `<div class="files" aria-label="Files of this plan" style="margin-top:12px">${group.files.map(f => `<a href="/file?path=${enc(f.path)}" ${f.path === path ? 'aria-current="page"' : ''}>${esc(f.name)}</a>`).join('')}</div>`;
+    h += `<div class="files" aria-label="Files of this plan" style="margin-top:12px">${group.files.map(f => `<a href="/file?path=${enc(f.path)}" ${f.path === path ? 'aria-current="page"' : ''} title="${esc(f.name)}">${esc(f.label)}</a>`).join('')}</div>`;
   }
   if (d.problem) h += `<p class="bad">${esc(d.problem)}</p>`;
 
   if (d.kind === 'plan' && d.rooms) {
-    const furn = Object.values(d.furniture || {}).reduce((a, b) => a + b, 0);
-    h += `<div class="stats">${stat(d.rooms.length, 'rooms')}${stat(AREA(d.carpet_area_m2), 'carpet area')}${stat(d.storeys.length, d.storeys.length === 1 ? 'storey' : 'storeys')}${stat(d.doors, 'doors')}${stat(d.openings, 'openings')}${stat(d.windows, 'windows')}${stat(d.stairs, 'stairs')}${stat(furn, 'furniture')}${stat(d.errors.length, 'rule errors')}${stat(d.warnings.length, 'warnings')}</div>`;
-    h += `<div class="views">${pic('Plan', 'what AutoCAD will show', '&fmt=svg')}${live3d(path, 'drag to orbit · cut slider')}</div><div class="cols"><div><h2>Rooms</h2><table><thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Clear area</th></tr></thead><tbody>${d.rooms.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.type)}</td><td class="n">${r.storey}</td><td class="n">${AREA(r.clear_area_m2)}</td></tr>`).join('')}</tbody></table></div><div>`;
-    h += `<h2>Rule check</h2>${d.errors.length + d.warnings.length ? `<ul class="issues">${d.errors.map(e => `<li class="e">${esc(e)}</li>`).join('')}${d.warnings.map(w => `<li class="w">${esc(w)}</li>`).join('')}</ul>` : '<p class="note">Every rule passes.</p>'}`;
-    if (furn) h += `<h2>Furniture</h2>${kv(Object.fromEntries(Object.entries(d.furniture).map(([k, v]) => [title(k), v])))}`;
-    h += `</div></div>`;
-  } else if (d.kind === 'drawing') {
-    h += `<div class="stats">${stat(d.units ?? '?', 'units')}${stat(d.entities ?? '?', 'objects')}${d.extents ? stat(d.extents.join(' × '), 'size in drawing units') : ''}</div>`;
-    if (d.three_d) {  // a 3D DXF (MESH parts): pictured in 3D; flat from above it's only a tangle of triangle edges
-      h += `<p class="note">A 3D model as a CAD file: ${d.solids} 3D parts, on layers by kind. In AutoCAD or BricsCAD it opens in top view; choose View → SW Isometric and a shaded visual style to see it in 3D.</p>`;
-      h += `<div class="views"><section class="view tall"><header>3D<span>the file itself · drag to orbit · scroll to zoom</span></header><iframe title="3D view of the CAD file" src="/viewer?dxf=${enc(path)}"></iframe></section></div>`;
-    } else
-    h += d.note ? `<p class="note">${esc(d.note)}</p>` : `<div class="views"><section class="view"><header>Drawing<span class="seg" role="group" aria-label="Colours"><button data-dxf="" aria-pressed="true">Colour</button><button data-dxf="bw" aria-pressed="false">Black and white</button></span></header><img id="dxfpic" alt="The drawing" src="/api/file/picture?path=${enc(path)}&fmt=svg"></section></div>`;
-    if (d.layers) h += `<h2>Layers</h2>${kv(d.layers)}`;
-    if (d.made_from_plan) h += `<p class="note">Made from <a href="/file?path=${enc(d.made_from_plan)}">${esc(d.made_from_plan)}</a>.</p>`;
+    h += `<section class="view plan" id="viewer"><header><span class="seg" role="group" aria-label="Show the plan in">${[['2d', '2D plan'], ['3d', '3D']].map(([m, t]) => `<button data-mode="${m}" aria-pressed="${m === mode}">${t}</button>`).join('')}</span><span id="live" role="status"></span><button data-act="facts" id="factsbtn" aria-expanded="false" aria-controls="facts">${factsLabel(d)}</button><details class="menu"><summary>Download</summary><div><a href="/api/file/cad2d?path=${enc(path)}">2D DXF</a><a href="/api/file/cad3d?path=${enc(path)}">3D DXF</a><a href="/raw?path=${enc(path)}&download=1" title="To open in Floorplan CAD on another computer">Plan file</a></div></details><button data-act="full" id="fullbtn">Full screen</button></header><div class="panes">`
+      + ['2d', '3d'].map(m => `<div class="pane" data-pane="${m}" ${m === mode ? '' : 'hidden'}></div>`).join('') + `<aside id="facts" aria-label="Details" hidden>${facts(d)}</aside></div></section>`;
+    if (parent !== window) document.body.classList.add('plain');
+    const f = group?.files.find(f => f.path === path);
+    plan = {any: any(d), save: f ? f.modified + f.size : ''};
+    plan.facts = want();
+  } else if (d.kind === 'drawing') {  // the drawing or model and nothing else, like a plan's page; what it holds is under Details
+    const show = !d.note && !d.problem, about = `<div class="stats">${stat(d.units ?? '?', 'units')}${stat(d.entities ?? '?', 'objects')}${d.extents ? stat(d.extents.join(' × '), 'size in drawing units') : ''}</div>`
+      + (d.three_d ? `<p class="note">${d.solids} 3D parts, on layers by kind. In AutoCAD or BricsCAD it opens in top view; choose View → SW Isometric and a shaded visual style to see it in 3D.</p>` : '')
+      + (d.layers ? `<h2>Layers</h2>${kv(d.layers)}` : '') + (d.made_from_plan ? `<p class="note">Made from <a href="/file?path=${enc(d.made_from_plan)}">the plan</a>.</p>` : '');
+    if (d.note) h += `<p class="note">${esc(d.note)}</p>`;
+    if (show) {
+      h += `<section class="view plan" id="viewer"><header>${d.three_d ? '<b>3D DXF</b>' : `<span class="seg" role="group" aria-label="Colours"><button data-dxf="" aria-pressed="true">Colour</button><button data-dxf="bw" aria-pressed="false">Black and white</button></span>`}<span id="live" role="status"></span><button data-act="facts" id="factsbtn" aria-expanded="false" aria-controls="facts">Details</button><a class="btn" href="/raw?path=${enc(path)}&download=1">Download</a><button data-act="reveal">Show in folder</button><button data-act="full" id="fullbtn">Full screen</button></header><div class="panes"><div class="pane">`
+        + (d.three_d ? `<iframe title="3D view of the CAD file" src="/viewer?dxf=${enc(path)}"></iframe>` : `<img id="dxfpic" alt="The drawing" src="/api/file/picture?path=${enc(path)}&fmt=svg">`)
+        + `</div><aside id="facts" aria-label="Details" hidden>${about}</aside></div></section>`;
+      if (parent !== window) document.body.classList.add('plain');
+    }
   } else if (d.kind === 'picture') {
     h += `<div class="views">${pic('Picture', d.pixels ? d.pixels.join(' × ') + ' px' : '')}</div>`;
   } else if (d.kind === '3D viewer') {
@@ -116,7 +267,7 @@ async function main() {
   } else if (d.kind === '3D model' || d.kind === 'BIM model') {
     if (d.kind === '3D model') h += `<div class="stats">${stat(d.parts ?? '?', 'parts')}${stat((d.triangles ?? 0).toLocaleString(), 'triangles')}${d.size ? stat(d.size.map(v => FT ? FTIN(v) : (v / 1000).toFixed(1) + ' m').join(' × '), 'size') : ''}</div>`;
     else h += `<div class="stats">${stat(d.schema ?? '', 'schema')}${stat((d.storeys || []).length, 'storeys')}${stat((d.spaces || []).length, 'spaces')}</div>${d.objects ? `<h2>What it holds</h2>${kv(d.objects)}` : ''}`;
-    if (d.made_from_plan) h += `<h2>Seen in 3D</h2><p class="note">Shown from the plan it was made from, <a href="/file?path=${enc(d.made_from_plan)}">${esc(d.made_from_plan)}</a>. ${d.kind === '3D model' ? 'Open the file itself in Blender, Windows 3D Viewer or on a phone.' : 'Open the file itself in Revit, ArchiCAD, Bonsai or BIMvision.'}</p><div class="views">${live3d(d.made_from_plan, 'from the plan')}</div>`;
+    if (d.made_from_plan) h += `<h2>Seen in 3D</h2><p class="note">Shown from <a href="/file?path=${enc(d.made_from_plan)}">the plan it was made from</a>. ${d.kind === '3D model' ? 'Open the file itself in Blender, Windows 3D Viewer or on a phone.' : 'Open the file itself in Revit, ArchiCAD, Bonsai or BIMvision.'}</p><div class="views">${live3d(d.made_from_plan, 'from the plan')}</div>`;
     else h += `<p class="note">Download it to open it in ${d.kind === '3D model' ? 'Blender or another 3D program' : 'a BIM program'}.</p>`;
     if (d.part_names) h += `<h2>Parts</h2>${kv(d.part_names)}`;
   } else if (d.kind === 'rules') {
@@ -125,25 +276,35 @@ async function main() {
     h += `<p class="note">The app can't show this kind of file; download it or show it in its folder.</p>`;
   }
   $('page').innerHTML = h;
+  const pic1 = $('dxfpic');
+  if (pic1 && !pic1.complete) { $('live').textContent = 'Drawing…'; pic1.onload = () => { $('live').textContent = ''; }; pic1.onerror = () => { $('live').textContent = "This drawing couldn't be drawn. Download it to open it in a CAD program."; }; }
+  if (plan) { catchUp(); if (parent !== window) parent.postMessage({type: 'floorplan-file-ready', path}, location.origin); }
   $('page').addEventListener('click', async e => {
+    const m = e.target.closest('[data-mode]');
+    if (m) return setMode(m.dataset.mode);
     const v = e.target.closest('[data-dxf]');
     if (v) {  // the drawing in its own colours, or black lines on white
       for (const x of document.querySelectorAll('[data-dxf]')) x.setAttribute('aria-pressed', x === v);
-      $('dxfpic').src = `/api/file/picture?path=${enc(path)}&fmt=svg${v.dataset.dxf ? '&view=' + v.dataset.dxf : ''}`;
+      const pic = $('dxfpic'), was = pic.style;  // the first time takes a few seconds to draw: say so
+      was.opacity = .35; $('live').textContent = 'Drawing…'; pic.onload = pic.onerror = () => { was.opacity = ''; $('live').textContent = ''; };
+      pic.src = `/api/file/picture?path=${enc(path)}&fmt=svg${v.dataset.dxf ? '&view=' + v.dataset.dxf : ''}`;
       return;
     }
     const b = e.target.closest('[data-act]'); if (!b) return;
     try {
+      if (b.dataset.act === 'facts') { const on = $('facts').hidden; $('facts').hidden = !on; return b.setAttribute('aria-expanded', on); }
       if (b.dataset.act === 'full') return full(!$('viewer').classList.contains('full'));
-      if (b.dataset.act === 'reveal') { await api('/api/file/reveal', {path}); $('msg').textContent = 'Opened its folder.'; }
+      if (b.dataset.act === 'reveal') { await api('/api/file/reveal', {path}); ($('live') || $('msg')).textContent = 'Opened its folder.'; }
       if (b.dataset.act === 'show') { await api('/api/file/show', {path}); $('msg').textContent = 'The Materials and Rules tabs now show this plan.'; parent.postMessage({type: 'floorplan-plan-changed'}, location.origin); }
-    } catch (x) { $('msg').textContent = x.message; $('msg').className = 'bad'; }
+    } catch (x) { const m = $('live') || $('msg'); m.textContent = x.message; m.classList.add('bad'); }
   });
 }
 function full(on) {  // fills the app's window: the app hides its sidebar while this is on
-  $('viewer').classList.toggle('full', on); $('closefull').hidden = !on;
+  $('viewer').classList.toggle('full', on);
+  if ($('closefull')) $('closefull').hidden = !on; else $('fullbtn').textContent = on ? 'Close full screen' : 'Full screen';
   parent.postMessage({type: 'floorplan-wide', on}, location.origin);
 }
+document.addEventListener('click', e => { for (const m of document.querySelectorAll('.menu[open]')) if (!m.querySelector('summary').contains(e.target)) m.open = false; });
 addEventListener('keydown', e => { if (e.key === 'Escape' && $('viewer')?.classList.contains('full')) full(false); });
 main();
 </script>

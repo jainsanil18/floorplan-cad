@@ -414,3 +414,149 @@ def test_viewer_plays_the_day_and_hides_closed_in_labels():
     assert 'step="0.0833"' in src  # the slider's step, which a frame's advance is smaller than
     assert "playH += (now - lastT) / 1200" in src and "h = playH ?? +$('stime').value" in src
     assert "const roofed = () =>" in src and "|| roofed())" in src
+
+
+def _stop():
+    from floorplan.studio import _running
+
+    (h := _running.pop("httpd")).shutdown()
+    h.server_close()
+    _running.clear()
+
+
+def test_a_slow_drawing_does_not_hold_up_the_app(studio, monkeypatch):
+    """While Claude built a house the drawings were made under the app's one lock, so every button and the file list
+    waited for them, up to half a minute. Only another drawing may wait for a drawing."""
+    import shutil
+    import threading
+
+    from floorplan import library
+    from floorplan.studio import start
+
+    shutil.copyfile(HOUSE, library.root() / "house.json")
+    drawing, go_on = threading.Event(), threading.Event()
+    real = library.picture
+
+    def slow(*a, **k):
+        drawing.set()
+        assert go_on.wait(20)
+        return real(*a, **k)
+
+    monkeypatch.setattr(library, "picture", slow)
+    url = start(str(HOUSE), open_browser=False)
+    got = []
+    t = threading.Thread(target=lambda: got.append(_call(url + "api/file/picture?path=house.json&fmt=svg")))
+    try:
+        t.start()
+        assert drawing.wait(10)
+        for page in ("api/state", "api/files", "api/file?path=house.json"):  # all answered while it draws
+            assert _call(url + page)[0] == 200
+        assert not got
+        go_on.set()
+        t.join(30)
+        assert b"<svg" in got[0][1][:2000]
+    finally:
+        go_on.set()
+        _stop()
+
+
+def test_the_3d_page_fits_in_the_app(studio):
+    import shutil
+
+    from floorplan import library
+    from floorplan.studio import start
+
+    shutil.copyfile(HOUSE, library.root() / "house.json")
+    url = start(str(HOUSE), open_browser=False)
+    try:
+        assert '"embed":true' in _call(url + "viewer?plan=house.json")[1].decode()
+        assert '"embed":true' in _call(url + "viewer")[1].decode()  # the Materials tab's too
+    finally:
+        _stop()
+
+
+def test_a_plot_shows_before_its_first_room(studio):
+    """A plot alone is already a drawing: the app said "no rooms yet" and showed nothing in 2D or 3D."""
+    from floorplan import library
+    from floorplan.rules import load_rules
+    from floorplan.viewer import model_json
+
+    f = library.root() / "plot.json"
+    plot = Plan(name="Plot", plot_w=15240, plot_h=30480)
+    plot.save(f)
+    rules = load_rules()
+    rules["site"] = {**(rules.get("site") or {}), "front": "S", "setbacks_mm": {"front": 1524, "rear": 0, "left": 0, "right": 1524}}
+    d = library.describe(f)
+    assert d["plot"] == [15240, 30480] and d["rooms"] == [] and not d["errors"]
+    assert "<svg" in library.picture(f, vector=True).read_text(encoding="utf-8")
+    m = model_json(plot, rules)
+    assert m["plot"] == {"w": 15.24, "d": 30.48, "inner": [0, 1.524, 13.716, 30.48]}
+    assert m["bounds"] == [[0, 0, -30.48], [15.24, 3, 0]] and m["height"] >= 3  # something for the camera to look at
+    assert len(m["storeys"]) == 1  # the 3D page stopped with an error without one
+    assert model_json(Plan(name="Empty"), rules)["bounds"][1][0] == 10 and len(model_json(Plan(name="Empty"), rules)["storeys"]) == 1
+    house = Plan.load(HOUSE)
+    assert model_json(house, rules)["bounds"][1][1] > 5  # a built plan is framed by its building, as before
+
+
+def test_a_plan_downloads_as_2d_and_3d_dxf_and_the_chat_width_is_kept(studio, tmp_path):
+    import shutil
+
+    import ezdxf
+
+    from floorplan import library
+    from floorplan.studio import start
+
+    shutil.copyfile(HOUSE, library.root() / "house.json")
+    url = start(str(HOUSE), open_browser=False)
+    try:
+        for kind, name, meshes in (("cad2d", "two-storey-house.dxf", False), ("cad3d", "two-storey-house-3d.dxf", True)):
+            with urllib.request.urlopen(url + f"api/file/{kind}?path=house.json", timeout=60) as r:
+                assert f'filename="{name}"' in r.headers["Content-Disposition"]
+                (tmp_path / name).write_bytes(r.read())
+            doc = ezdxf.readfile(tmp_path / name)
+            assert len(doc.modelspace()) and bool(doc.modelspace().query("MESH")) == meshes and not doc.audit().errors
+        assert json.loads(_call(url + "api/state")[1])["chat_width"] == 0  # the usual width
+        _call(url + "api/settings", {"chat_width": 560})
+        assert json.loads(_call(url + "api/state")[1])["chat_width"] == 560
+    finally:
+        _stop()
+
+
+def test_plan_drawing_follows_the_rules_and_the_save(studio):
+    """The 2D drawing is kept per save and per rules: a thicker wall or a new save is drawn, the same one is not."""
+    import os
+    import shutil
+
+    from floorplan import library
+    from floorplan.rules import load_rules
+
+    p = library.root() / "house.json"
+    shutil.copyfile(HOUSE, p)
+    rules = load_rules()
+    a = library.picture(p, vector=True, rules=rules)
+    assert a.suffix == ".svg" and library.picture(p, vector=True, rules=rules) == a
+    assert not list(a.parent.glob("*.tmp"))
+    thick = {**rules, "walls": {**rules["walls"], "exterior_mm": 400}}
+    b = library.picture(p, vector=True, rules=thick)
+    assert b != a and b.read_bytes() != a.read_bytes()
+    os.utime(p, (p.stat().st_atime, p.stat().st_mtime + 5))
+    assert library.picture(p, vector=True, rules=rules) != a
+    # materials are not in a 2D drawing: changing them draws nothing again
+    assert library.picture(p, vector=True, rules={**rules, "finishes": {"walls": "x"}}) == library.picture(p, vector=True, rules=rules)
+
+
+def test_a_plan_drawn_in_an_empty_project_is_found(studio):
+    """A project opened empty kept saying it had no plan on its Materials tab after Claude had drawn one."""
+    import shutil
+
+    from floorplan import projects as PJ
+    from floorplan.studio import start
+
+    p = PJ.create("Empty one")
+    url = start(None, open_browser=False)
+    try:
+        assert json.loads(_call(url + "api/project/open", {"id": p["id"]})[1])["state"]["plan"]["rel"] is None
+        shutil.copyfile(HOUSE, PJ.folder(p["id"]) / "house.json")
+        assert json.loads(_call(url + "api/state")[1])["plan"]["rel"] == "empty-one/house.json"
+    finally:
+        _stop()

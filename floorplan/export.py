@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import os
 from pathlib import Path
 
 import ezdxf
@@ -751,4 +752,36 @@ def render_png(plan: Plan, rules: dict, path: str | Path, dpi: int = 110) -> Pat
     p.parent.mkdir(parents=True, exist_ok=True)
     doc = build_dxf(plan, rules)
     mpl_draw.qsave(doc.modelspace(), str(p), bg="#FFFFFF", dpi=dpi, size_inches=(14, 11))
+    return p
+
+
+def render_svg(plan: Plan, rules: dict, path: str | Path) -> Path:
+    """The same drawing as an SVG, for the app's page: ezdxf writes it itself, several times faster than through
+    matplotlib and a third of the size, so the page can follow along while Claude builds."""
+    return svg_of(build_dxf(plan, rules), path)
+
+
+def svg_of(doc, path: str | Path, black: bool = False) -> Path:
+    """Any DXF drawing as an SVG on white, in its own colours or in black (light fills, such as room colours, left out)."""
+    from ezdxf.addons.drawing import Frontend, RenderContext, layout, svg
+    from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
+
+    _ensure_fonts()
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    back = svg.SVGBackend()
+    # thin lines at least 0.3 mm wide on an A3 page (the setting is in 1/300 inch): thinner ones fade away on a screen
+    # the colour policy reaches colours written inside texts too, which a change to the object doesn't
+    cfg = Configuration(background_policy=BackgroundPolicy.WHITE, min_lineweight=0.3 * 300 / 25.4,
+                        color_policy=ColorPolicy.BLACK if black else ColorPolicy.COLOR)
+    front = Frontend(RenderContext(doc), back, config=cfg)
+    if black:
+        from .importer import _black_and_white
+
+        front.push_property_override_function(_black_and_white)
+    front.draw_layout(doc.modelspace())
+    text = back.get_string(layout.Page(0, 0, layout.Units.mm, margins=layout.Margins.all(4), max_width=420, max_height=297))
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # whole or not at all: a half-written picture would stay in the cache
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(p)
     return p

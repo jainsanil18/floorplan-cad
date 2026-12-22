@@ -488,8 +488,8 @@ app remembers how you left it.
   own materials and the rules file it uses. **Other files** lists what's outside any project (older
   plans, or what Claude Desktop made); **Make project** moves a plan and its files into a project.
 * **The open project** (middle), with its tabs along the top:
-  * **Files:** a dropdown of the project's files, grouped by plan, and the chosen file below it at full
-    width. Files Claude saves show up within a few seconds.
+  * **Files:** a dropdown of the project's files by what they are (2D DXF, 3D DXF, 3D picture), grouped by
+    plan, and the chosen file below it at full width. Files Claude saves show up within a few seconds.
   * **Materials:** what each part of the building is made of: walls, floors, door leaves, window glass,
     stairs, railings, slab edges, furniture. Floors can differ by room, for example oak planks
     everywhere but anti-skid tiles in bathrooms. The choices belong to this project only, and the 3D
@@ -500,9 +500,11 @@ app remembers how you left it.
     projects can use.
 
   Each file has its own page:
-  * a **plan**: the drawing as AutoCAD will show it, the live 3D model, rooms with areas, and the rule
-    check;
-  * a **DXF**: the drawing rendered in its own colours or in black and white, with its units and layers;
+  * a **plan**: in **2D** (the drawing as AutoCAD will show it) or in **3D** (the live model), one at a
+    time, and nothing else: **Details** opens the rooms, areas and rule check, **Download** gives the 2D or
+    3D DXF, and **More** in 3D the other controls. It opens in 2D, also when there is only a plot. While Claude builds, the view you chose follows
+    along and says what Claude is doing; in 3D your camera, floor and switches stay as you set them;
+  * a **DXF**: the drawing rendered in its own colours or in black and white, its units and layers under **Details**;
   * a **3D viewer** (`.html`): the viewer itself, or full screen;
   * a **GLB or IFC**: what it holds, and the plan it was made from in 3D;
   * a **picture**: the picture.
@@ -510,7 +512,8 @@ app remembers how you left it.
   Every page has Download and Show in folder.
 * **Claude** (right): Claude Code, running on your computer with your own Claude account, with only the
   Floorplan CAD tools. Each project has its own chat, and Claude works in that project's folder with its
-  materials and rules. What it saves opens in the middle. If Claude Code isn't installed or signed in,
+  materials and rules. The plan it works on stays in the middle; exports it
+  makes on the way are in the Files list. If Claude Code isn't installed or signed in,
   the panel shows the one command to run, or a **Sign in** button.
 
 The **library** (left, under Library) is shared by every project:
