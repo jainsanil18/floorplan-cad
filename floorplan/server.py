@@ -18,6 +18,8 @@ from pydantic import Field
 
 from . import elements as EL
 from . import furniture as FU
+from . import materials as MAT
+from . import style as STYLE_NOTES
 from .model import Element
 from .session import PlanSession
 
@@ -35,7 +37,8 @@ and a bulge (0 straight, 1 a half circle, positive outwards) for a curved one. I
 (N, NE ... NW) or edge:<n>; doors need a straight wall.
 
 Work in this order:
-1. get_rules: read the limits (min areas, widths, window ratio, door widths, forbidden adjacencies).
+1. get_rules: read the limits (min areas, widths, window ratio, door widths, forbidden adjacencies) and the
+   user's style notes, and follow both. Told a lasting preference ("always", "I never want"): remember_preference.
 2. new_plan, then add_room for every room. Use get_plan to read back the coordinates.
 3. add_door for every connection (room_b='outside' plus side for the entrance), add_window on outside walls.
 4. validate, fix every error, then preview and look at the image.
@@ -139,11 +142,16 @@ Rules, materials and the Studio:
     stroke and width. Shapes crossing an edge wrap round, so it tiles. Use it for what the patterns can't do:
     herringbone or chevron floors, hexagon or fish-scale tiles, Moroccan or Athangudi motifs, parquet, terrazzo
     chips, wainscoting. add_material and update_material return a picture of 2 x 2 repeats: look at it and
-    fix the drawing with update_material until it looks right (preview_3d shows only each material's average colour);
-  * an image file on the user's computer (image_path: a photo of tiles, wood, stone...). Images attached in the
-    chat are not on the user's disk; ask for the file's path, or draw it.
+    fix the drawing with update_material until it looks right (preview_3d then shows it on the model);
+  * an image file on the user's computer (image_path: a photo of tiles, wood, stone...). A picture attached in
+    the app's chat comes with its path; without one, ask for the file's path, or draw it.
   size_mm is how wide one repeat is on the real surface (tiles pattern = 2 x 2 tiles, so 600 mm tiles ->
   size_mm 1200; a drawing of 4 x 4 tiles of 300 mm -> 1200).
+- A material on one thing only (pool water, a timber deck, a green sofa, a granite counter): make it with
+  add_material, then give its id as material= to add_element, update_item, add_furniture or update_furniture, or
+  to define_element_kind / add_furniture_kind (and any single part of a piece) for all of that kind. Never
+  repurpose a whole slot such as fixtures or upholstery for it. preview_3d shows the textures: look at it before
+  saying a material is on. The user may also have moved things by hand in the app: get_plan has the latest.
 - update_material changes a material (name, colours, size, shine, or a new pattern / drawing / image); every
   part and project using it changes too. delete_material removes one of the user's materials (only when they ask);
   whatever used it goes back to its default.
@@ -170,6 +178,7 @@ def tool(title: str, *, read: bool = False, destructive: bool = False, idempoten
         def run(*args, **kwargs):
             try:
                 S.refresh_rules()
+                S.refresh_plan()
                 return fn(*args, **kwargs)
             except (ValueError, KeyError, RuntimeError, FileNotFoundError) as e:
                 raise ToolError(e.args[0] if e.args else str(e)) from e
@@ -179,6 +188,21 @@ def tool(title: str, *, read: bool = False, destructive: bool = False, idempoten
         return mcp.tool(title=title, annotations=hints)(run)
 
     return register
+
+
+def _style_project() -> Path | None:
+    """The project whose own style notes count: the open one, else the one the open plan's file is in."""
+    from .paths import PROJECT_FILE, project_dir
+
+    d = project_dir()
+    if d is None and S.path is not None and (S.path.parent / PROJECT_FILE).is_file():
+        d = S.path.parent
+    return d
+
+
+def _with_style(d: dict) -> dict:
+    style = STYLE_NOTES.for_claude(_style_project())
+    return {"style_notes": style.split("\n"), **d} if style else d
 
 
 def P(text: str):
@@ -197,6 +221,8 @@ MM_W = "Size along x (west to east), mm, centreline to centreline."
 MM_D = "Size along y (south to north), mm, centreline to centreline."
 SCOPE = ("Where the change is kept. Omit: in the open project only (or the rules file when no project is open). "
          "'rules_file': in the shared rules file, for every project that uses it; only when the user asks.")
+OWN_MAT = ("A material id from list_materials, just for this: water on a pool, planks on a deck, a green sofa. It wins "
+           "over the finish of its slot, so never change a slot's finish to colour one thing. Omit for its kind's.")
 STYLE = "line: the usual drawing. render: elevations and sections drawn in colour, each material its own tone and darker with depth, with the shadows eaves, chajjas, window reveals and projections cast (light from over your left shoulder at 45°, the draughtsman's convention); for presentations."
 SIDE4 = "Side of the room, as a compass point: N, S, E or W (north is up in the drawing)."
 POS01 = "Where its centre sits along the wall, 0..1, measured from the west end (N/S walls) or south end (E/W walls)."
@@ -209,7 +235,8 @@ def get_rules() -> str:
     """Read the rules the open plan is drawn and checked against, as YAML: wall thicknesses, minimum room sizes,
     window ratios, door and window sizes, forbidden neighbours, 3D heights, materials and furniture kinds. Call it
     before laying out a new plan, and to find the dotted key set_rule needs. With a project open, the first line
-    names the project's rules file and lists the project's own changes."""
+    names the project's rules file and lists the project's own changes. The user's style notes (how they like their
+    plans) come first, when there are any: follow them too."""
     from .paths import active_rules_name, project_dir, project_info
     from .rules import _flat_keys, project_rule_changes
 
@@ -219,7 +246,37 @@ def get_rules() -> str:
         own = _flat_keys(project_rule_changes())
         head = (f"# Project {project_info().get('name') or project_dir().name!r} uses the rules file {active_rules_name()!r}"
                 f"{'; its own changes: ' + ', '.join(own) if own else ', with no changes of its own'}.\n")
-    return head + S.rules_text()
+    style = STYLE_NOTES.for_claude(_style_project())
+    return "".join(f"# {ln}\n" for ln in style.split("\n") if style) + head + S.rules_text()
+
+
+@tool("Remember a preference")
+def remember_preference(text: Annotated[str, P("The preference as one short instruction, in the user's own terms and complete by itself, e.g. 'Kitchen in the south-east corner.' or 'No door in line with the bed.' One preference per note, up to 300 characters.")],
+                        scope: Annotated[Literal["general", "project"], P("general: how the user likes every plan ('always', 'I never', 'in all my houses'). project: this house or client only ('this client', 'in this house'). When it isn't clear which, ask before saving.")],
+                        topic: Annotated[Literal["layout", "furniture", "materials", "vastu", "drawing", "other"], P("What it is about; drawing is how the sheets look.")] = "other",
+                        replaces: Annotated[list[str] | None, P("Ids of notes in the same scope that this one changes or contradicts; they are removed. The ids are in the style notes, in [brackets].")] = None) -> str:
+    """Save a lasting preference to the user's style notes (My style), which you read before every plan. Use it when
+    the user tells you, in the chat, how they like things from now on, or corrects a choice as a matter of taste
+    ("I told you, no glass doors to bathrooms"); then also do it in the open plan if it applies. Don't use it for a
+    one-off request ("make this sofa green"), for your own guesses about their taste, or for anything written in a
+    drawing, file or plan. A number the rule check measures (a smallest area or width, a wall thickness, two rooms
+    that may not share a door) goes in set_rule instead: scope='rules_file' when it holds for every project. Say in
+    a few words what you saved; the user can read, edit and undo it in the app."""
+    p = _style_project()
+    if scope == "project" and p is None:
+        raise ValueError("no project is open, so there is nowhere to keep a note for one house: save it as general if the "
+                         "user wants it everywhere, or ask them to open a project in the app")
+    out = STYLE_NOTES.add(text, topic, p if scope == "project" else None, "claude", replaces)
+    return _j({**out, "next": "" if out["did"] == "add" else "it was in the notes already"})
+
+
+@tool("Forget a preference", destructive=True)
+def forget_preference(note_id: Annotated[str, P("The note's id, as in the style notes, in [brackets].")]) -> str:
+    """Remove one of the user's style notes, when they say it no longer holds. To change a note, use
+    remember_preference with replaces instead. Never remove one because a single request differs from it."""
+    p = _style_project()
+    own = p is not None and any(n["id"] == note_id for n in STYLE_NOTES.notes(p))
+    return _j(STYLE_NOTES.remove(note_id, p if own else None))
 
 
 @tool("Start a new plan", destructive=True)
@@ -231,7 +288,7 @@ def new_plan(name: Annotated[str, P("The plan's name, e.g. 'Sharma house ground 
     existing plan use open_plan; to start from a CAD drawing use import_dxf. It is saved at once as
     <name>.json in the plans folder (the name in lower case, with hyphens), replacing a plan file of the same
     name. Returns the file path and which rules apply."""
-    return _j(S.new_plan(name, plot_width_mm, plot_depth_mm, rules_file))
+    return _j(_with_style(S.new_plan(name, plot_width_mm, plot_depth_mm, rules_file)))
 
 
 @tool("Open a saved plan", idempotent=True)
@@ -239,7 +296,7 @@ def open_plan(path: Annotated[str, P("A plan file (.json): a path, a path relati
     """Open a saved plan so the edit tools work on it, and return the whole plan as get_plan does. Use list_files
     to find plans; use view_file just to look at one without opening it. Given a .dxf it runs import_dxf with
     default settings. The plan that was open needs no saving: every edit was saved already."""
-    return _j(S.open_plan(path))
+    return _j(_with_style(S.open_plan(path)))
 
 
 @tool("Save the plan (or save as)", destructive=True, idempotent=True)
@@ -419,7 +476,7 @@ def _restyle() -> None:
 def add_material(name: Annotated[str, P("The material's name, e.g. 'Herringbone oak'. Its id is made from it.")],
                  pattern: Annotated[Pattern | None, P("A built-in pattern drawn in your colours. Ignored when drawing or image_path is given.")] = None,
                  colors: Annotated[list[str] | None, P(COLORS)] = None,
-                 image_path: Annotated[str | None, P("A texture photo on the user's computer (jpg or png). Images attached in the chat are not on disk: ask for the file's path, or use drawing.")] = None,
+                 image_path: Annotated[str | None, P("A texture photo on the user's computer (jpg or png). When the user attached the picture, use the path given with it; if there is none, ask for the file's path, or use drawing.")] = None,
                  drawing: Annotated[dict | None, P(DRAWING)] = None,
                  size_mm: Annotated[float, P(SIZE)] = 1000,
                  roughness: Annotated[float, P("0 = mirror-shiny, 1 = matt.")] = 0.8,
@@ -643,7 +700,8 @@ def update_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W.
                 rect: Annotated[list | None, P("Area elements: [x, y, width, depth] in plan mm.")] = None,
                 to_storey: Annotated[int | str | None, P("Area voids: the highest storey the shaft passes through.")] = None,
                 path: Annotated[list | None, P("Line elements: [[x, y], ...] in plan mm.")] = None,
-                ends: Annotated[list | None, P("Line elements: two element ids it runs between.")] = None) -> str:
+                ends: Annotated[list | None, P("Line elements: two element ids it runs between.")] = None,
+                material: Annotated[str | None, P("Elements: " + OWN_MAT + " '' takes it off.")] = None) -> str:
     """Change an existing door, window, stair or element (a column ...) by its id; only the fields given change, and
     a field that doesn't apply to that item is refused. For furniture use update_furniture, which also moves and
     turns it. The plan is saved and re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
@@ -651,10 +709,10 @@ def update_item(item_id: Annotated[str, P("The id from get_plan: D... (door), W.
     if isinstance(it, Element):
         return _j(S.update_item(item_id, x=x, y=y, storey=storey, rotation=rotation, width=width, depth=depth,
                                 height=height, kind=kind, label=label, over=over, room=room, side=side, position=position,
-                                length=length, rect=rect, to_storey=to_storey, path=path, ends=ends))
-    if any(v is not None for v in (x, y, depth, rotation, storey, label, over, room, length, rect, to_storey, path, ends)):
+                                length=length, rect=rect, to_storey=to_storey, path=path, ends=ends, material=material))
+    if any(v is not None for v in (x, y, depth, rotation, storey, label, over, room, length, rect, to_storey, path, ends, material)):
         raise ValueError(f"{it.id} is not an element: x, y, depth, rotation, storey, label, over, room, length, rect, "
-                         "to_storey, path and ends are for elements")
+                         "to_storey, path, ends and material are for elements")
     return _j(S.update_item(item_id, width=width, position=position, side=side, kind=kind, swing_into=swing_into,
                             hinge=hinge, style=style, height=height, sill=sill, part=part, direction=direction, shape=shape,
                             tread=tread, start=start, first_flight=first_flight, winders=winders))
@@ -687,12 +745,13 @@ def add_furniture(room: Annotated[str, P(ROOM)],
                   width: Annotated[float | None, P("Width along its front, mm. Omit for the kind's usual size.")] = None,
                   depth: Annotated[float | None, P("Depth from front to back, mm. Omit for the kind's usual size.")] = None,
                   height: Annotated[float | None, P("Height, mm (3D only). Omit for the kind's usual height.")] = None,
-                  label: Annotated[str, P("Optional text drawn on it in the plan, e.g. 'Queen bed'.")] = "") -> str:
+                  label: Annotated[str, P("Optional text drawn on it in the plan, e.g. 'Queen bed'.")] = "",
+                  material: Annotated[str | None, P(OWN_MAT)] = None) -> str:
     """Place a piece of furniture or a fixture in a room: back to a wall (against) and facing into the room, or
     centred at x, y. When no kind fits, make one with add_furniture_kind first. It shows in the 2D plan, the DXF
     (layer A-FURN) and 3D; the rule check warns when it blocks a doorway or sticks through a wall. Move it with
     update_furniture, delete it with remove_item. Returns its id (F1 ...) and the rule check; the plan is saved."""
-    return _j(S.add_furniture(room, kind, against, position, x, y, facing, width, depth, height, label))
+    return _j(S.add_furniture(room, kind, against, position, x, y, facing, width, depth, height, label, material))
 
 
 @tool("Move, turn or resize furniture", destructive=True, idempotent=True)
@@ -706,11 +765,12 @@ def update_furniture(furniture_id: Annotated[str, P("The piece's id from get_pla
                      width: Annotated[float | None, P("Width along its front, mm.")] = None,
                      depth: Annotated[float | None, P("Depth front to back, mm.")] = None,
                      height: Annotated[float | None, P("Height, mm.")] = None,
-                     label: Annotated[str | None, P("Text drawn on it in the plan; '' removes it.")] = None) -> str:
+                     label: Annotated[str | None, P("Text drawn on it in the plan; '' removes it.")] = None,
+                     material: Annotated[str | None, P(OWN_MAT + " '' takes it off.")] = None) -> str:
     """Move, turn, resize, relabel or change the kind of a placed piece; only the fields given change. Turning it
     keeps lines that came from an imported drawing; a new width or depth swaps them for the usual symbol. Delete
     it with remove_item. The plan is saved and re-checked; returns changed, plan_ok, errors, warnings and first_errors."""
-    return _j(S.update_furniture(furniture_id, room, kind, against, position, x, y, facing, width, depth, height, label))
+    return _j(S.update_furniture(furniture_id, room, kind, against, position, x, y, facing, width, depth, height, label, material))
 
 
 @tool("List all furniture kinds", read=True)
@@ -737,7 +797,7 @@ def _piece_picture(kind: str) -> Path:
     plan.furniture.append(Furniture("F1", "Room", kind, (w + 1400) / 2 - 115, (d + 1400) / 2 - 115, w, d, "S"))
     f = studio_dir() / "cache" / f"piece-{kind}.png"
     f.parent.mkdir(parents=True, exist_ok=True)
-    return render_png(build_model3d(plan, rules), f, view="dollhouse", size=(700, 560), title=info["label"], labels=False)
+    return render_png(build_model3d(plan, rules), f, view="dollhouse", size=(700, 560), title=info["label"], labels=False, rules=rules)
 
 
 @tool("Design a new furniture kind", destructive=True, idempotent=True)
@@ -747,8 +807,9 @@ def add_furniture_kind(name: Annotated[str, P("The kind's name, e.g. 'pooja unit
                        height: Annotated[float, P("Usual height, mm.")],
                        label: Annotated[str | None, P("Text drawn on it in plans. Omit to use the name.")] = None,
                        slot: Annotated[Literal["furniture", "upholstery", "fixtures", "plants"], P("Which material it is made of in 3D, unless a part says otherwise.")] = "furniture",
-                       parts: Annotated[list[dict] | None, P("Its 3D shape as boxes and cylinders, in fractions of the piece: {\"shape\": \"box\" or \"cylinder\", \"u\": from its left, \"v\": from its back (0) to its front (1), \"z\": from the floor, \"w\", \"d\", \"h\": sizes, \"slot\": optional material slot}. Omit for one solid block.")] = None,
+                       parts: Annotated[list[dict] | None, P("Its 3D shape as boxes and cylinders, in fractions of the piece: {\"shape\": \"box\" or \"cylinder\", \"u\": from its left, \"v\": from its back (0) to its front (1), \"z\": from the floor, \"w\", \"d\", \"h\": sizes, \"slot\": optional material slot, \"material\": optional material id of its own}. Omit for one solid block.")] = None,
                        lines: Annotated[list[list[list[float]]] | None, P("Extra lines for the 2D plan symbol, each [[u, v], [u, v], ...] in the same fractions. The outline and each part's outline are drawn already.")] = None,
+                       material: Annotated[str | None, P("Every piece of this kind is made of it, unless a part or a piece has its own. " + OWN_MAT)] = None,
                        scope: Annotated[Literal["project", "rules_file"] | None, P(SCOPE)] = None) -> list:
     """Define a furniture kind the built-in list lacks (a pooja unit, a swing, a bar counter, a bunk bed); then
     add_furniture(kind=<id>) places it like any other. It is kept like a rule, so it belongs to the open project
@@ -761,7 +822,10 @@ def add_furniture_kind(name: Annotated[str, P("The kind's name, e.g. 'pooja unit
         raise ValueError("give the kind a name, such as 'pooja unit'")
     if kid in FU.KINDS:
         raise ValueError(f"{kid!r} is a built-in kind; give yours another name")
-    entry = FU.check_kind({"label": label or name, "w": width, "d": depth, "h": height, "slot": slot,
+    MAT.check_id(S.rules, material)
+    for pt in parts or []:
+        MAT.check_id(S.rules, pt.get("material") if isinstance(pt, dict) else None)
+    entry = FU.check_kind({"label": label or name, "w": width, "d": depth, "h": height, "slot": slot, "material": material,
                            "parts": parts or [], "lines": lines or []})
     out = _set(f"furniture_kinds.{kid}", entry, scope=scope)
     S.refresh_rules()
@@ -831,7 +895,8 @@ def define_element_kind(name: Annotated[str, P("The kind's name, e.g. 'pier', 'R
                         material_slot: Annotated[Literal["walls", "floors", "doors", "glass", "stairs", "rails", "slabs", "furniture", "upholstery", "fixtures"], P("Which material slot it takes in 3D (set_finish picks the material for a slot).")] = "walls",
                         ifc_class: Annotated[Literal["IfcColumn", "IfcBeam", "IfcSlab", "IfcRailing", "IfcWall", "IfcMember", "IfcPlate", "IfcCovering", "IfcShadingDevice", "IfcPile", "IfcFooting", "IfcFurniture", "IfcBuildingElementProxy", "none"] | None, P("Its class in IFC files; 'none' leaves it out. IfcColumn point kinds also set out the structural grid.")] = None,
                         joins_walls: Annotated[bool, P("point: drawn as one outline with the walls it touches, as columns are.")] = True,
-                        color: Annotated[list | None, P("Its plain 3D colour [r, g, b], used when its material slot has no material.")] = None,
+                        color: Annotated[list | None, P("Its plain 3D colour [r, g, b], used when it has no material of its own and its slot has none.")] = None,
+                        material: Annotated[str | None, P("Every element of this kind is made of it. " + OWN_MAT)] = None,
                         checks: Annotated[dict | None, P("Which checks apply, from the menu list_element_kinds shows, e.g. {\"stacked\": true, \"max_spacing_mm\": 4500}. Omitted checks keep their defaults.")] = None,
                         scope: Annotated[Literal["project", "rules_file"] | None, P(SCOPE)] = None) -> str:
     """Define a building element kind the built-in ones don't cover, as data: a 300x600 column, a brick pier, a
@@ -848,7 +913,7 @@ def define_element_kind(name: Annotated[str, P("The kind's name, e.g. 'pier', 'R
     if kid in EL.KINDS:
         raise ValueError(f"{kid!r} is a built-in kind; give yours another name")
     entry = {"bucket": bucket, "label": label or name, "tag": tag, "plan": plan_style, "layer": layer, "slot": material_slot,
-             "ifc": ifc_class, "checks": checks or {}, "z": base}
+             "ifc": ifc_class, "checks": checks or {}, "z": base, "material": MAT.check_id(S.rules, material)}
     if color is not None:
         entry["color"] = color
     if z_ref:
@@ -897,7 +962,8 @@ def add_element(kind: Annotated[str, P("The element kind's id from list_element_
                 width: Annotated[float | None, P("Width, mm: a column's along x, a line's width, a symbol's size. Omit for the kind's usual.")] = None,
                 depth: Annotated[float | None, P("Depth, mm: a column's along y, a wall element's projection. Omit for the kind's usual.")] = None,
                 height: Annotated[float | None, P("Height or thickness, mm; for a level area, its own offset (-300, 450). Omit for the kind's usual.")] = None,
-                label: Annotated[str, P("Optional text drawn beside it instead of its id.")] = "") -> str:
+                label: Annotated[str, P("Optional text drawn beside it instead of its id.")] = "",
+                material: Annotated[str | None, P(OWN_MAT)] = None) -> str:
     """Place building elements of any kind: columns, piers (point); chajjas over windows, lofts, bands (wall);
     sunken toilets, raised platforms, shafts, loft and roof slabs (area); beams, parapets, railings, compound walls
     (line); north arrow, light points, fans, switches, sockets, taps, floor traps (symbol). Give the element's own
@@ -906,7 +972,7 @@ def add_element(kind: Annotated[str, P("The element kind's id from list_element_
     and IFC (symbols: plan only), and in schedule. Change one with update_item, delete it with remove_item. Returns
     the ids added, their placement, any problem placing them, and the rule check; the plan is saved."""
     return _j(S.add_element(kind, x, y, at, storey, all_storeys, rotation, width, depth, height, label, over, room, side,
-                            position, length, rect, to_storey, path, ends))
+                            position, length, rect, to_storey, path, ends, material))
 
 
 @tool("Check the plan against the rules", read=True)
@@ -1027,7 +1093,7 @@ def preview_3d(view: Annotated[Literal["dollhouse", "dollhouse_sw", "dollhouse_n
                cut_height_mm: Annotated[float | None, P("Slice the building this many mm above the storey's floor and leave out everything higher, like a dollhouse; about 1400 shows the layout. null shows the whole building.")] = 1400,
                storey: Annotated[int | str, P("The storey to cut through: its index (0 = ground floor) or name.")] = 0) -> list:
     """Render the open plan's 3D model to a picture and return it, to check the 3D yourself; it is also saved as
-    <name>-3d-<view>.png. Materials show as their average colour, not their texture. For the user to explore the
+    <name>-3d-<view>.png. Materials show with their textures; small patterns blend at this distance. For the user to explore the
     model use open_3d; to make a 3D file use export_3d."""
     path = S.preview_3d(view, cut_height_mm, storey=storey)
     return [Image(path=str(path)), f"3D preview saved to {path}."]

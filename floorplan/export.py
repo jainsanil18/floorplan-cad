@@ -105,6 +105,16 @@ def _label_text(plan: Plan, room, rules: dict) -> str:
     return text
 
 
+def storey_offsets(plan: Plan, rules: dict) -> dict[int, float]:
+    """How far right each storey is drawn: several storeys stand side by side on one sheet."""
+    n, fp = storey_count(plan), footprint(plan)
+    if n == 1 or not fp:
+        return {0: 0.0}
+    margin = 2 * max_reach(rules) + 2 * 9 * rules["drawing"]["scale"]  # the dimensions on both sides, and the grid's bubbles
+    pitch = (fp[2] - fp[0]) + margin + rules["storeys"]["sheet_gap_mm"]
+    return {s: s * pitch for s in range(n)}
+
+
 def build_dxf(plan: Plan, rules: dict):
     doc = ezdxf.new("R2018", setup=True, units=units.MM)
     doc.header["$MEASUREMENT"] = 1
@@ -127,17 +137,16 @@ def build_dxf(plan: Plan, rules: dict):
             _draw_schedules(msp, plan, rules, L, fp[2] + rules["storeys"]["sheet_gap_mm"], fp[3])
         return doc
     # several storeys: each is a block in its own true coordinates, inserted side by side
-    margin = 2 * max_reach(rules) + 2 * 9 * scale  # the dimensions on both sides, and the grid's bubbles
-    pitch = (fp[2] - fp[0]) + margin + rules["storeys"]["sheet_gap_mm"]
+    off = storey_offsets(plan, rules)
     for st in range(n):
         sub = storey_plan(plan, st)
         if not sub.rooms:
             continue
         block = doc.blocks.new(f"FLOOR-{st}-{storey_name(plan, st).upper().replace(' ', '-')}")
         _draw_storey(doc, block, sub, plan, st, L, rules, single=False)
-        msp.add_blockref(block.name, (st * pitch, 0))
+        msp.add_blockref(block.name, (off[st], 0))
     if rules["drawing"].get("schedules"):
-        _draw_schedules(msp, plan, rules, L, (n - 1) * pitch + fp[2] + rules["storeys"]["sheet_gap_mm"], fp[3])
+        _draw_schedules(msp, plan, rules, L, off[n - 1] + fp[2] + rules["storeys"]["sheet_gap_mm"], fp[3])
     return doc
 
 
@@ -781,6 +790,10 @@ def svg_of(doc, path: str | Path, black: bool = False) -> Path:
         front.push_property_override_function(_black_and_white)
     front.draw_layout(doc.modelspace())
     text = back.get_string(layout.Page(0, 0, layout.Units.mm, margins=layout.Margins.all(4), max_width=420, max_height=297))
+    m = back.transformation_matrix
+    if m is not None:  # where the drawing's millimetres are in the picture: x' = a x + e, y' = d y + f
+        (ox, oy, _), (ax, _, _), (_, dy, _) = m.transform((0, 0, 0)), m.transform((1000, 0, 0)), m.transform((0, 1000, 0))
+        text = text.replace("<svg ", f'<svg data-mm="{(ax - ox) / 1000:.6f} {(dy - oy) / 1000:.6f} {ox:.1f} {oy:.1f}" ', 1)
     tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # whole or not at all: a half-written picture would stay in the cache
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(p)

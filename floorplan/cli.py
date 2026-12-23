@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.ifc:
             print(f"wrote {export_ifc(plan, rules, a.ifc)}")
         if a.png:
-            print(f"wrote {render3d(build_model3d(plan, rules, cut_height=a.cut), a.png, view=a.view, title=plan.name)}")
+            print(f"wrote {render3d(build_model3d(plan, rules, cut_height=a.cut), a.png, view=a.view, title=plan.name, rules=rules)}")
         return 0
 
     out = Path(a.out) if a.out else Path(a.plan).with_suffix(".dxf")

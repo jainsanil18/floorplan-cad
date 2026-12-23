@@ -254,6 +254,8 @@ class Studio:
         return look_json(rules or self.rules(), texture_url=self.texture_url)
 
     def state(self) -> dict:
+        from .. import assistant
+
         rules = self.rules()
         lib = MAT.describe(rules)
         for mid, m in lib["materials"].items():
@@ -278,16 +280,30 @@ class Studio:
             "project_changed": _flatten(project_rule_changes()) if project else [],
             "project_base": {k: v for k, v in load_rules(rules_name=project["rules"]).items()
                              if k not in ("materials", "finishes", "units")} if project else None,
+            "style": self.style(),
             "room_types": [t for t in rules["room_types"] if t != "default"],
             "plan_room_types": sorted({r.type for r in plan.rooms}) if plan else [],
             "projects": projects, "project": project,
             "plan": {"file": self.plan_file, "rel": self._rel(self.plan_file) if plan else None,
                      "name": plan.name if plan else None},
             "units": units(), "sidebar": settings().get("sidebar", "open"),
-            "chat_width": settings().get("chat_width", 0),
+            "chat_width": settings().get("chat_width", 0), "models": assistant.models(),
             "files": {"rules": str(rules_file(self.editing_rules)), "folder": str(studio_dir()), "plans_folder": str(workdir())},
             "claude": claude_status(),
         }
+
+    def style(self) -> dict:
+        """The My style page and the project's own notes; a file broken by hand is said there, not a dead app."""
+        from .. import style
+
+        out: dict = {"topics": style.TOPICS, "file": str(style.style_file()), "general": [], "project": []}
+        try:
+            out["general"] = style.notes()
+        except ValueError as e:
+            out["problem"] = str(e)
+        if self.project:
+            out["project"] = style.notes(PJ.folder(self.project))
+        return out
 
     def load_rules_file(self, text: str) -> list[str]:
         """Use someone else's rules: a YAML file of changes (or a whole rules file) replaces the rules file being
@@ -479,6 +495,12 @@ def make_handler(studio: Studio, port_ref: list):
                     with studio.lock:
                         p, rules = LIB.resolve(q["path"]), studio.rules()
                     return self._json(LIB.describe(p, rules))
+                if url.path == "/api/plan/items":  # what can be dragged in the 2D and 3D views
+                    from .. import arrange
+
+                    with studio.lock:
+                        p, rules = LIB.resolve(q["path"]), studio.rules()
+                    return self._json({**arrange.items(Plan.load(p), rules), "undo": arrange.undo_count(p)})
                 if url.path == "/api/file/picture":
                     with studio.lock:
                         p, rules = LIB.resolve(q["path"]), studio.rules()
@@ -579,7 +601,7 @@ def make_handler(studio: Studio, port_ref: list):
                 if path == "/api/assistant/send":
                     if not scope:
                         c.rules_name = studio.editing_rules
-                    c.send(str(body.get("text", "")))
+                    c.send(str(body.get("text", "")), [(str(f.get("name")), _data_url(f.get("data"))) for f in body.get("files") or []])
                 elif path == "/api/assistant/stop":
                     c.stop()
                 elif path == "/api/assistant/new":
@@ -607,6 +629,14 @@ def make_handler(studio: Studio, port_ref: list):
                     return self._assistant(path, body)
                 with studio.lock:
                     out: dict = {}
+                    if path == "/api/plan/change":  # something dragged, turned or put back in a view
+                        from .. import arrange, assistant
+
+                        if studio.project and studio.project in assistant.running_scopes():
+                            raise ValueError("Claude is working on this plan: move things when it has finished")
+                        p = LIB.resolve(body["path"])
+                        r = arrange.change(p, studio.rules(), body["do"], body.get("ids"), body.get("dx", 0), body.get("dy", 0))
+                        return self._json({**r, "save": LIB.save_mark(p)})
                     if path == "/api/rule":  # rules_file: in that rules file (the library page), else the project
                         set_rule(body["key"], body.get("value"), rules_name=body.get("rules_file"), scope=body.get("scope"))
                         if str(body["key"]).startswith("finishes") and not body.get("rules_file"):
@@ -615,6 +645,27 @@ def make_handler(studio: Studio, port_ref: list):
                         reset_rule(body["key"], rules_name=body.get("rules_file"), scope=body.get("scope"))
                         if str(body["key"]).startswith("finishes") and not body.get("rules_file"):
                             studio.restyle()
+                    elif path.startswith("/api/style/"):
+                        from .. import assistant, style
+
+                        own = None
+                        if body.get("project"):  # a note of the open project's, not a general one
+                            if not studio.project:
+                                raise ValueError("open a project first")
+                            own = PJ.folder(studio.project)
+                        do = path.rsplit("/", 1)[1]
+                        if do == "add":
+                            style.add(body.get("text", ""), body.get("topic", "other"), own)
+                        elif do == "edit":
+                            style.edit(body["id"], body.get("text", ""), body.get("topic", "other"), own)
+                        elif do == "delete":
+                            style.remove(body["id"], own)
+                        elif do == "general" and own:
+                            style.make_general(body["id"], own)
+                        elif do == "undo":  # what Claude saved in a chat
+                            assistant.chat(str(body.get("scope") or "")).undo_style(str(body.get("step")))
+                        else:
+                            return self._json({"error": "unknown action"}, 404)
                     elif path == "/api/project/new":
                         data = _data_url(body["data"]) if body.get("data") else None
                         p = PJ.create(body.get("name", ""), body.get("source_name"), data)
@@ -651,6 +702,8 @@ def make_handler(studio: Studio, port_ref: list):
                             raise KeyError(f"no rules file {body['name']!r}")
                         studio.editing_rules = body["name"]
                     elif path == "/api/settings":
+                        from .. import assistant
+
                         changes = {}
                         if "units" in body:
                             if body["units"] not in UNITS:
@@ -658,6 +711,10 @@ def make_handler(studio: Studio, port_ref: list):
                             changes["units"] = body["units"]
                         if body.get("sidebar") in ("open", "closed"):
                             changes["sidebar"] = body["sidebar"]
+                        if "chat_model" in body:  # '' is Claude Code's own default
+                            if body["chat_model"] not in ("", *[m[0] for m in assistant.MODELS]):
+                                raise ValueError("pick one of the listed models")
+                            changes["chat_model"] = body["chat_model"]
                         if "chat_width" in body:  # the Claude panel, in pixels; 0 is the usual width
                             changes["chat_width"] = max(0, min(int(body["chat_width"]), 4000))
                         save_settings(**changes)

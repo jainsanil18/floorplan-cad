@@ -18,6 +18,8 @@ short straight facets (lines.bulge_points), so every wall is a straight run, at 
 from __future__ import annotations
 
 import json
+import os
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -258,6 +260,7 @@ class Furniture:
     label: str = ""
     outline: list = field(default_factory=list)  # linework from a source drawing: polylines, mm from the centre
     shape: list = field(default_factory=list)  # footprint from a source drawing: one ring, mm from the centre
+    material: str | None = None  # this piece's own material id; None = its kind's, or its slot's finish
 
 
 @dataclass
@@ -288,6 +291,7 @@ class Element:
     to_storey: int | None = None  # area voids (a shaft): the highest storey it passes through; None = the top one
     path: list | None = None  # line elements: [[x, y], ...] in plan mm
     ends: list | None = None  # line elements: two element ids (columns) it runs between, followed as they move
+    material: str | None = None  # this element's own material id; None = its kind's, or its slot's finish
 
 
 @dataclass
@@ -353,7 +357,11 @@ class Plan:
 
     # ---- io -----------------------------------------------------------------
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        for x in d["furniture"] + d["elements"]:
+            if not x.get("material"):  # written only when used: an earlier version can open every other plan
+                x.pop("material", None)
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "Plan":
@@ -376,9 +384,24 @@ class Plan:
         )
 
     def save(self, path: str | Path) -> Path:
+        return self.write(path, json.dumps(self.to_dict(), indent=2))
+
+    @staticmethod
+    def write(path: str | Path, text: str) -> Path:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+        tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")  # whole or not at all: the app and Claude read it meanwhile
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            for i in range(10):
+                try:
+                    tmp.replace(p)
+                    return p
+                except PermissionError:  # Windows: someone is reading it this moment
+                    time.sleep(0.02 * (i + 1))
+            p.write_text(text, encoding="utf-8")
+        finally:
+            tmp.unlink(missing_ok=True)
         return p
 
     @classmethod

@@ -27,6 +27,7 @@ import numpy as np
 from ifcopenshell.util.shape_builder import ShapeBuilder
 from shapely.ops import unary_union
 
+from . import materials as MAT
 from .geometry2d import polys, seg_at, wall_geometry
 from .lines import frame
 from .roof import roof_geom, roof_meshes
@@ -247,12 +248,12 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             if not sub.has_room(fu.room):
                 continue
             items, colour = [], None
-            for poly, z0, z1, slot in plan_solids(sub, rules, fu):
+            for poly, z0, z1, slot, own in plan_solids(sub, rules, fu):
                 for p in polys(poly):
                     pts = [(x * M, y * M) for x, y in list(p.exterior.coords)[:-1]]
                     items.append(builder.extrude(builder.profile(builder.polyline(pts, closed=True)), (z1 - z0) * M,
                                                  position=(0.0, 0.0, (E + z0) * M)))
-                colour = colour or col.get({"upholstery": "upholstery", "fixtures": "fixture"}.get(slot, "furniture"))
+                colour = colour or (list(MAT.base_color(rules, own)) if own else None) or col.get({"upholstery": "upholstery", "fixtures": "fixture"}.get(slot, "furniture"))
             if not items:
                 continue
             cls, ptype = "IfcFurniture", "NOTDEFINED"
@@ -276,6 +277,7 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
         # --- elements: each its kind's IFC class, built from its solids (symbols and kinds with ifc 'none' are left out)
         for g in placed(geoms(plan, rules, st)):
             info, el = g.info, g.el
+            own = MAT.own(rules, el.material, info.get("material"))
             cls = info["ifc"]
             if cls == "none" or not (g.solids or g.meshes):
                 continue
@@ -303,7 +305,8 @@ def export_ifc(plan: Plan, rules: dict, path: str | Path) -> Path:
             rep = builder.get_representation(body, items)
             api.geometry.assign_representation(f, product=elem, representation=rep)
             api.geometry.edit_object_placement(f, product=elem, matrix=np.eye(4), is_si=True)
-            api.style.assign_representation_styles(f, shape_representation=rep, styles=[style_for(info["label"], info.get("color") or col.get("column", col["wall"]))])
+            api.style.assign_representation_styles(f, shape_representation=rep, styles=[
+                style_for(f"{info['label']} {own}" if own else info["label"], list(MAT.base_color(rules, own)) if own else info.get("color") or col.get("column", col["wall"]))])
             api.spatial.assign_container(f, products=[elem], relating_structure=storey)
             if el.label:
                 elem.Description = el.label

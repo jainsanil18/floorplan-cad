@@ -265,7 +265,7 @@ def test_claude_tools_for_rules_and_materials(studio):
 
     names = {t.name for t in asyncio.run(server.mcp.list_tools())}
     assert {"set_rule", "reset_rule", "list_materials", "set_finish", "add_material", "update_material",
-            "delete_material", "save_rules_file", "open_studio"} <= names
+            "delete_material", "save_rules_file", "open_studio", "remember_preference", "forget_preference"} <= names
     server.S.open_plan(str(HOUSE))
     out = json.loads(server.set_rule("room_types.bedroom.min_area_m2", 30))
     assert out["plan_check"]["error_count"] > 0  # the open plan is re-checked against the new rule

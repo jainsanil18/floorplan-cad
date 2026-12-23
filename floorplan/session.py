@@ -21,6 +21,7 @@ from .viewer import export_html
 from . import elements as EL
 from .site import summary as site_summary
 from . import furniture as FU
+from . import materials as MAT
 from .roof import roof_geom
 from .model import (
     DOOR_STYLES, OUTSIDE, SIDES, WINDOW_STYLES, Dimension, Door, Element, Furniture, Plan, Room, Section, Stair, Storey, Window, clear_area_m2, clear_size,
@@ -45,6 +46,7 @@ class PlanSession:
         self._rules_stamp = self._stamp()
         self.plan = Plan()
         self.path: Path | None = None
+        self._plan_stamp: int | None = None  # the plan file's time when it was last read or written here
 
     @staticmethod
     def _stamp() -> tuple:
@@ -61,6 +63,19 @@ class PlanSession:
         if stamp != self._rules_stamp:
             self.rules = load_rules(self.rules_file)
             self._rules_stamp = stamp
+
+    def refresh_plan(self) -> None:
+        """Pick up what was moved by hand in the app (or saved by another program) since the last call: without this
+        the next edit would save this session's older copy over it."""
+        try:
+            now = self.path.stat().st_mtime_ns if self.path else None
+            if now is not None and self._plan_stamp is not None and now != self._plan_stamp:
+                self.plan, self._plan_stamp = Plan.load(self.path), now
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # gone or broken: keep the copy in hand
+
+    def _saved(self) -> None:
+        self._plan_stamp = self.path.stat().st_mtime_ns
 
     # ---- plan lifecycle -------------------------------------------------------
     def new_plan(self, name: str, plot_w: float | None = None, plot_h: float | None = None, rules_file: str | None = None) -> dict:
@@ -82,6 +97,7 @@ class PlanSession:
             return self.import_dxf(str(p))
         self.plan = Plan.load(p)
         self.path = p
+        self._saved()
         return self.describe()
 
     def import_dxf(self, path: str, layer: str | None = None, units: str | None = None, walls: str = "auto",
@@ -111,12 +127,14 @@ class PlanSession:
             self.path = self._here(path)
         self.path = self.path or self.workdir / f"{_slug(self.plan.name)}.json"
         self.plan.save(self.path)
+        self._saved()
         return {"saved_to": str(self.path)}
 
     def _autosave(self) -> None:
         if self.path is None:
             self.path = self.workdir / f"{_slug(self.plan.name)}.json"
         self.plan.save(self.path)
+        self._saved()
 
     def _after_edit(self, changed: str) -> dict:
         self._autosave()
@@ -401,6 +419,8 @@ class PlanSession:
                "size_mm": [f.w, f.d], "height_mm": f.height or FU.all_kinds(self.rules).get(f.kind, FU.KINDS["furniture"])["h"]}
         if f.label:
             out["label"] = f.label
+        if f.material:
+            out["material"] = f.material
         if f.outline:
             out["drawn_from"] = "the imported drawing"
         return out
@@ -423,7 +443,7 @@ class PlanSession:
     def add_furniture(self, room: str, kind: str, against: str | None = None, position: float = 0.5,
                       x: float | None = None, y: float | None = None, facing: str | None = None,
                       width: float | None = None, depth: float | None = None, height: float | None = None,
-                      label: str = "") -> dict:
+                      label: str = "", material: str | None = None) -> dict:
         r = self.plan.room(room)
         info = FU.kind_info(kind, self.rules)
         if against and against.upper() not in SIDES:
@@ -434,7 +454,7 @@ class PlanSession:
         fw, fd = FU.footprint_size(kind, facing, width, depth, self.rules)
         cw, cd = clear_size(self.plan, r, self.rules)
         f = Furniture(self.plan.next_id("F"), r.name, kind, round(cw / 2, 1), round(cd / 2, 1), round(fw, 1), round(fd, 1),
-                      facing, float(height) if height else None, label)
+                      facing, float(height) if height else None, label, material=MAT.check_id(self.rules, material))
         self._place(f, against, position, x, y)
         self.plan.furniture.append(f)
         out = self._after_edit(f"added {info['label'].lower()} {f.id} in {r.name}")
@@ -445,8 +465,10 @@ class PlanSession:
     def update_furniture(self, fid: str, room: str | None = None, kind: str | None = None, against: str | None = None,
                          position: float | None = None, x: float | None = None, y: float | None = None,
                          facing: str | None = None, width: float | None = None, depth: float | None = None,
-                         height: float | None = None, label: str | None = None) -> dict:
+                         height: float | None = None, label: str | None = None, material: str | None = None) -> dict:
         f = self._furniture(fid)
+        if material is not None:  # '': back to its kind's
+            f.material = MAT.check_id(self.rules, material)
         if room:
             f.room = self.plan.room(room).name
             if x is None and y is None and not against:
@@ -461,12 +483,7 @@ class PlanSession:
             facing = facing.upper()
             if facing not in SIDES:
                 raise ValueError("facing must be N, S, E or W")
-            if facing != f.facing:  # turn the piece, and the drawing's lines with it
-                if (f.facing in ("N", "S")) != (facing in ("N", "S")):
-                    f.w, f.d = f.d, f.w
-                f.outline = [FU.turn(ln, f.facing, facing) for ln in f.outline]
-                f.shape = FU.turn(f.shape, f.facing, facing)
-                f.facing = facing
+            FU.face(f, facing)  # the drawing's lines turn with it
         if width or depth:  # a new size: the drawing's lines no longer fit, so draw the usual symbol
             along, deep = (f.w, f.d) if f.facing in ("N", "S") else (f.d, f.w)
             f.w, f.d = FU.footprint_size(f.kind, f.facing, width or along, depth or deep, self.rules)
@@ -511,7 +528,7 @@ class PlanSession:
             out["length_mm"] = round(g.length)
         elif g is not None and b == "area" and g.poly is not None:
             out["area_m2"] = round(g.poly.area / 1e6, 2)
-        for k in ("h", "label"):
+        for k in ("h", "label", "material"):
             if getattr(e, k):
                 out[{"h": "height_mm"}.get(k, k)] = getattr(e, k)
         return out
@@ -583,11 +600,13 @@ class PlanSession:
                     width: float | None = None, depth: float | None = None, height: float | None = None,
                     label: str = "", over: str | None = None, room: str | None = None, side: str | None = None,
                     position: float = 0.5, length: float | None = None, rect: list | None = None,
-                    to_storey: int | str | None = None, path: list | None = None, ends: list | None = None) -> dict:
+                    to_storey: int | str | None = None, path: list | None = None, ends: list | None = None,
+                    material: str | None = None) -> dict:
         """Place elements of a kind: by its own fields (x, y / over or room + side / room or rect / path or ends),
         or one per point a helper finds (at=...). all_storeys repeats it on every storey. An element that already
         stands where a new one would go is skipped, so running a helper twice adds nothing."""
         info = EL.kind_info(kind, self.rules)
+        material = MAT.check_id(self.rules, material)
         b = info["bucket"]
         rotation = int(rotation or 0)
         if b == "point" and rotation % 90:
@@ -646,7 +665,7 @@ class PlanSession:
                             w=float(width) if width else None, d=float(depth) if depth else None,
                             h=float(height) if height is not None else None, label=label,
                             side=(t.get("side") or side or "").upper() or None, part=0, position=float(position),
-                            length=float(length) if length else None, to_storey=top,
+                            length=float(length) if length else None, to_storey=top, material=material,
                             **{k: v for k, v in t.items() if k != "side"})
                 self.plan.elements.append(e)
                 added.append(e)
@@ -679,7 +698,9 @@ class PlanSession:
 
     def update_element(self, e: Element, x=None, y=None, storey=None, rotation=None, width=None, depth=None,
                        height=None, kind=None, label=None, over=None, room=None, side=None, position=None, length=None,
-                       rect=None, to_storey=None, path=None, ends=None) -> dict:
+                       rect=None, to_storey=None, path=None, ends=None, material=None) -> dict:
+        if material is not None:  # '': back to its kind's
+            e.material = MAT.check_id(self.rules, material)
         if kind:
             EL.kind_info(kind, self.rules)
             e.kind = kind
@@ -724,10 +745,10 @@ class PlanSession:
         if isinstance(it, Element):
             return self.update_element(it, **{k: v for k, v in changes.items() if k in (
                 "x", "y", "storey", "rotation", "width", "depth", "height", "kind", "label", "over", "room", "side",
-                "position", "length", "rect", "to_storey", "path", "ends")})
+                "position", "length", "rect", "to_storey", "path", "ends", "material")})
         if isinstance(it, Furniture):
             return self.update_furniture(it.id, **{k: v for k, v in changes.items() if k in (
-                "room", "kind", "against", "position", "x", "y", "facing", "width", "depth", "height", "label")})
+                "room", "kind", "against", "position", "x", "y", "facing", "width", "depth", "height", "label", "material")})
         allowed = {"width", "position", "side", "kind", "swing_into", "hinge", "room", "room_a", "room_b",
                    "direction", "shape", "tread", "start", "first_flight", "style", "height", "sill", "part", "winders"}
         for k, v in changes.items():
@@ -988,7 +1009,7 @@ class PlanSession:
         cut = f",{where} cut at {cut_height_mm:.0f} mm" if cut_height_mm else ""
         tag = f"-{st}" if multi and cut_height_mm else ""
         p = self._here(path) if path else self.workdir / f"{_slug(self.plan.name)}-3d-{view}{tag}.png"
-        return render_png_3d(model, p, view=view, title=f"{self.plan.name}{cut}")
+        return render_png_3d(model, p, view=view, title=f"{self.plan.name}{cut}", rules=self.rules)
 
     def export_3d(self, fmt: str = "html", path: str | None = None, force: bool = False, inline_engine: bool = True) -> dict:
         self._need_rooms("The 3D export")

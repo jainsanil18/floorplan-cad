@@ -142,6 +142,16 @@ section.center{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-heigh
 .rfile[aria-current=true]{background:var(--soft);box-shadow:inset 3px 0 0 var(--acc)}
 .rfile .acts{display:flex;gap:6px;flex-wrap:wrap}
 .rfile .acts button{min-height:30px;font-size:13px;padding:0 10px}
+.snote{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:11px 6px;border-bottom:1px solid var(--line);max-width:720px}
+.snote p{margin:0;overflow-wrap:anywhere}
+.snote .acts{display:flex;gap:6px;flex-wrap:wrap}
+.snote .acts button{min-height:30px;font-size:13px;padding:0 10px}
+.sform{display:flex;gap:8px;flex-wrap:wrap;max-width:720px;margin:12px 0 4px}
+.sform input{flex:1 1 260px;min-width:0}
+.sform select{flex:none}
+.saved{border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:9px;padding:8px 10px;font-size:14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center}
+.saved small{color:var(--mute);grid-column:1}.saved span{grid-column:1;overflow-wrap:anywhere}
+.saved button{grid-column:2;grid-row:1/3;min-height:30px;font-size:13px;padding:0 10px}
 .add{border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:12px;max-width:640px}
 .drop{border:2px dashed var(--line);border-radius:10px;padding:14px;display:flex;gap:14px;align-items:center;cursor:pointer}
 .drop.over{border-color:var(--acc);background:var(--soft)}
@@ -180,6 +190,7 @@ body.sizing{cursor:col-resize;user-select:none}body.sizing iframe{pointer-events
 aside.chat{position:relative;border-left:1px solid var(--line);display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;background:var(--side)}
 .chathead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;border-bottom:1px solid var(--line)}
 .chathead b{font-size:15px}
+.chathead .new{min-height:28px;font-size:13px;padding:0 10px;margin-left:auto}
 .chatlog{overflow-y:auto;padding:14px 14px 18px;display:flex;flex-direction:column;gap:11px}
 .chatlog .bit{display:contents}
 .msg{max-width:96%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.55;margin:0}
@@ -209,6 +220,21 @@ aside.chat{position:relative;border-left:1px solid var(--line);display:grid;grid
 .composer{border-top:1px solid var(--line);padding:10px 12px 12px;display:grid;gap:8px}
 .composer textarea{font:inherit;font-size:14px;resize:none;height:72px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 .composer textarea:disabled{opacity:.6}
+.composer .row select{min-width:0;flex:0 1 auto;min-height:34px;font-size:13px;padding:0 6px;border-color:transparent;background-color:transparent;color:var(--mute);text-overflow:ellipsis}
+.composer .row select:hover,.composer .row select:focus-visible{border-color:var(--line);color:var(--ink)}
+.composer .row .gap{flex:1}
+#chatclip{padding:0 8px;border-color:transparent;background:transparent;display:grid;place-items:center}
+#chatclip:hover{border-color:var(--line)}
+.atts{display:flex;gap:6px;flex-wrap:wrap}.atts:empty{display:none}
+.att{display:flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--line);border-radius:8px;padding:3px 4px 3px 8px;font-size:13px;background:var(--bg)}
+.att img{width:28px;height:28px;object-fit:cover;border-radius:5px;margin-left:-4px}
+.att .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}
+.att button{border:0;background:none;min-height:24px;padding:0 6px;color:var(--mute)}
+.msg.user .got{display:flex;gap:6px;flex-wrap:wrap}.msg.user .got.over{margin-bottom:6px}
+.msg.user .got button{padding:0;min-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:zoom-in;background:#fff}
+.msg.user .got img{display:block;width:130px;height:auto;max-height:130px;object-fit:cover}
+.msg.user .got .att{padding:4px 8px}
+aside.chat.dropping{outline:3px dashed var(--acc);outline-offset:-8px}
 .composer .row{display:flex;gap:8px;align-items:center}
 .composer .row small{flex:1;color:var(--mute);font-size:12px}
 .gate{display:grid;gap:10px;align-content:start}
@@ -234,6 +260,8 @@ body.wide section.center{grid-column:1;grid-template-rows:minmax(0,1fr) auto}
  <symbol id="i-dxf" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M4 12h8V4M12 12v8"/></symbol>
  <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m12 12 8-4.5M12 12v9M12 12 4 7.5"/></symbol>
  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></symbol>
+ <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.6 1.6 0 0 1-2.4-2.3L14.500 7.200"/></symbol>
+ <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20 4.6 12.6a4.9 4.9 0 0 1 6.9-6.9l.5.5.5-.5a4.9 4.9 0 0 1 6.9 6.9z"/></symbol>
  <symbol id="i-left" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14"/><path d="m15 10-2 2 2 2"/></symbol>
  <symbol id="i-right" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14"/><path d="m13 10 2 2-2 2"/></symbol>
 </svg>
@@ -263,6 +291,7 @@ body.wide section.center{grid-column:1;grid-template-rows:minmax(0,1fr) auto}
   <div class="sh" style="margin-top:8px"><span>Library</span></div>
   <button class="it" data-go="materials" title="Materials"><svg class="i"><use href="#i-palette"/></svg><span class="t">Materials</span><small id="matcount"></small></button>
   <button class="it" data-go="rules" title="Rules files"><svg class="i"><use href="#i-ruler"/></svg><span class="t">Rules files</span><small id="rulecount"></small></button>
+  <button class="it" data-go="style" title="My style"><svg class="i"><use href="#i-heart"/></svg><span class="t">My style</span><small id="stylecount"></small></button>
   <div class="spacer"></div>
   <button class="it fold" id="fold" aria-label="Collapse the sidebar"><svg class="i"><use href="#i-left"/></svg><span class="t">Collapse</span></button>
   <input type="file" id="srcfile" hidden>
@@ -289,11 +318,12 @@ body.wide section.center{grid-column:1;grid-template-rows:minmax(0,1fr) auto}
  </section>
  <aside class="chat" aria-label="Claude">
   <div id="chatgrip" role="separator" aria-orientation="vertical" aria-label="Width of the Claude panel" tabindex="0" title="Drag to resize. Double-click for the usual width"></div>
-  <div class="chathead"><b>Claude</b><span class="pill" id="chatfor"></span></div>
+  <div class="chathead"><b>Claude</b><span class="pill" id="chatfor"></span><button type="button" class="new" id="chatnew" title="Start again with an empty chat" disabled>New chat</button></div>
   <div class="chatlog" id="chatlog" aria-live="polite"></div>
   <form class="composer" id="chatform">
-   <textarea id="chatin" aria-label="Message to Claude" placeholder="Ask Claude" disabled></textarea>
-   <div class="row"><small>Enter sends · Shift+Enter for a new line</small><button type="button" id="chatnew" disabled>New chat</button><button type="button" id="chatstop" hidden>Stop</button><button type="submit" class="primary" id="chatsend" disabled>Send</button></div>
+   <div class="atts" id="atts"></div>
+   <textarea id="chatin" aria-label="Message to Claude" title="Enter sends, Shift+Enter starts a new line" placeholder="Ask Claude" disabled></textarea>
+   <div class="row"><button type="button" id="chatclip" aria-label="Attach a file" title="Attach a picture, a PDF or a DXF. You can also drop or paste it here" disabled><svg class="i"><use href="#i-clip"/></svg></button><input type="file" id="chatfile" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.pdf,.dxf" multiple hidden><select id="chatmodel" aria-label="Model" title="Which Claude model answers, from your next message on"></select><span class="gap"></span><button type="button" id="chatstop" hidden>Stop</button><button type="submit" class="primary" id="chatsend" disabled>Send</button></div>
   </form>
  </aside>
 </main>
@@ -358,10 +388,16 @@ async function api(path, body, opts = {}) {
 }
 function say(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
 function restyle(look) { if (!$('view').hidden) $('view').contentWindow?.postMessage({type: 'floorplan-look', ...look}, '*'); }
+let changes = 0;  // counts what is changed here, so an older answer never replaces a newer one
+async function newState() {  // the state as it is now: read again if something was changed here meanwhile
+  for (;;) { const n = changes, s = await api('/api/state'); if (n === changes) return s; }
+}
 async function act(path, body, msg, {reload = false} = {}) {
+  const mine = ++changes;
   try {
     const d = await api(path, body);
-    S = d.state; render();
+    if (mine === changes) S = d.state; else S = await newState();
+    changes++; render();
     if (reload) showStage(true); else restyle(d.look);
     if (msg) say(msg, 'ok');
     return d;
@@ -378,6 +414,7 @@ function renderSide() {
   for (const b of document.querySelectorAll('.side [data-go]')) b.setAttribute('aria-current', b.dataset.go === page);
   $('matcount').textContent = Object.keys(S.materials).length;
   $('rulecount').textContent = S.rules_files.length;
+  $('stylecount').textContent = S.style.general.length || '';
   const closed = document.body.classList.contains('closed');
   $('fold').querySelector('use').setAttribute('href', closed ? '#i-right' : '#i-left');
   $('fold').querySelector('.t').textContent = 'Collapse';
@@ -423,6 +460,7 @@ function go(p) {
   if (p !== 'project' && p !== 'new') { current = null; fsig = ''; }
   render(); showStage(true);
   if (p === 'other') loadFiles(true);
+  if (p === 'style') freshStyle();
   switchChat();
 }
 
@@ -541,6 +579,7 @@ setInterval(() => { if (!document.hidden && (page === 'other' || (page === 'proj
 window.addEventListener('message', e => {
   if (e.origin === location.origin && e.data?.type === 'floorplan-plan-changed') api('/api/state').then(d => { S = d; render(); showStage(true); });
   if (e.origin === location.origin && e.data?.type === 'floorplan-file-ready') tellFile();
+  if (e.origin === location.origin && e.data?.type === 'floorplan-edited') loadFiles();  // moved by hand on the plan: the file list has its new save
   if (e.origin === location.origin && e.data?.type === 'floorplan-view') look3d = e.data.view === '3d';
   if (e.origin === location.origin && e.data?.type === 'floorplan-wide') document.body.classList.toggle('wide', !!e.data.on);
 });
@@ -627,8 +666,62 @@ function projectRulesPage() {
     <div class="kv"><span>${own ? `<b>${own} change${own > 1 ? 's' : ''} of its own</b>` : 'No changes of its own yet'}</span><span>${own ? '<button id="prsave">Save as a rules file…</button> <button id="prclear">Undo them all</button>' : ''}</span></div>
     <p style="margin:0"><button id="editrules">Edit ${esc(P.rules)} in the library</button></p></div>
     <p class="hint" style="margin-top:22px">A dot marks what ${esc(P.name)} changes; ↺ puts it back to ${esc(P.rules)}.</p>`;
-  return h + ruleGroups();
+  return styleNotes(true) + h + ruleGroups();
 }
+
+// ---- My style: how the person likes their plans. Claude reads the notes before it draws and adds to them ------
+const TOPIC = {layout: 'Layout', furniture: 'Furniture', materials: 'Materials', vastu: 'Vastu', drawing: 'Drawing style', other: 'Other'};
+const topicPick = (id, v) => `<select id="${id}" aria-label="About">${S.style.topics.map(t => `<option value="${t}" ${t === v ? 'selected' : ''}>${TOPIC[t] || esc(t)}</option>`).join('')}</select>`;
+let editing = null;  // the note being edited: its id
+function styleNotes(own) {  // one list, with a line to add to it: the open project's own notes, or the general ones
+  const list = own ? S.style.project : S.style.general, k = own ? 'own' : 'gen';
+  const rows = list.map(n => editing === n.id
+    ? `<form class="sform" data-sedit="${esc(n.id)}" data-own="${own ? 1 : ''}"><input type="text" id="snedit" maxlength="300" value="${esc(n.text)}" aria-label="The note">${topicPick('sntopic', n.topic)}<button class="primary">Save</button><button type="button" data-scancel>Cancel</button></form>`
+    : `<div class="snote"><p>${esc(n.text)}</p><span class="acts"><button data-sned="${esc(n.id)}">Edit</button>${own ? `<button data-sngen="${esc(n.id)}" title="Follow it in every project">Use everywhere</button>` : ''}<button data-sndel="${esc(n.id)}" data-own="${own ? 1 : ''}">Delete</button></span>
+       <small class="hint">${TOPIC[n.topic]}${n.date ? ` · ${n.by === 'claude' ? 'saved by Claude' : 'yours'}, ${esc(n.date)}` : ''}</small></div>`).join('');
+  return `${own ? `<h2>Notes for ${esc(S.project.name)}</h2><p class="hint">What this house or client wants. Claude follows these here only, on top of <button class="link" data-go2="style">My style</button>.</p>` : ''}
+    ${rows}<form class="sform" data-sadd="${own ? 'own' : 'gen'}"><input type="text" id="snnew-${k}" maxlength="300" placeholder="${own ? 'Like: no stairs in the living room' : 'Like: kitchen in the south-east corner'}" aria-label="New note">${topicPick('sntopic-' + k, 'layout')}<button>Add</button></form>${own ? '<div style="height:26px"></div>' : ''}`;
+}
+function stylePage() {
+  return `<h2>My style</h2><p class="hint">How you like your plans, in every project. Claude reads these before it draws. Tell it in any chat, like “always put the kitchen in the south-east”, and it adds a note here. Sizes it can measure go in the rules files instead.</p>
+    ${S.style.problem ? `<p class="msg error">${esc(S.style.problem)}</p>` : ''}${styleNotes(false)}`;
+}
+function drawKeeping(html) {  // drawn again without losing what is being typed, when Claude finishes meanwhile
+  const pg = $('page'), f = document.activeElement, kept = [...pg.querySelectorAll('.sform input,.sform select')].map(e => [e.id, e.value]);
+  const at = f && pg.contains(f) && f.closest('.sform') && f.id ? [f.id, f.selectionStart, f.selectionEnd] : null;
+  pg.innerHTML = html;
+  for (const [id, v] of kept) if ($(id)) $(id).value = v;
+  if (at && $(at[0])) { $(at[0]).focus(); try { $(at[0]).setSelectionRange(at[1], at[2]); } catch { /* a select */ } }
+}
+async function freshStyle() { try { S = await newState(); render(); } catch { /* shown as it was */ } }  // Claude Desktop may have added some
+addEventListener('focus', () => { if (page === 'style' && S) freshStyle(); });
+const styleAct = (what, body, msg) => {  // shown at once, then saved; put right if saving fails
+  const own = body.project ? 'project' : 'general', list = S.style[own];
+  if (what === 'edit') Object.assign(list.find(n => n.id === body.id) || {}, {text: body.text, topic: body.topic, by: 'you'});
+  if (what === 'delete') S.style[own] = list.filter(n => n.id !== body.id);
+  renderPage();
+  return keepScroll(act('/api/style/' + what, body, msg).catch(async e => { await freshStyle(); say(e.message, 'bad'); }));
+};
+$('page').addEventListener('submit', async e => {
+  const f = e.target.closest('.sform'); if (!f) return;
+  e.preventDefault();
+  const inp = f.querySelector('input'), topic = f.querySelector('select').value, text = inp.value.trim();
+  if (!text) return inp.focus();
+  if (f.dataset.sedit) { const id = f.dataset.sedit; editing = null; return styleAct('edit', {id, text, topic, project: !!f.dataset.own}, 'Saved the note'); }
+  const id = inp.id, own = f.dataset.sadd === 'own';
+  inp.value = '';
+  try { await act('/api/style/add', {text, topic, project: own}, own ? `Claude follows it in ${S.project.name} now` : 'Claude follows it in every project now'); } catch { $(id).value = text; }
+  $(id)?.focus();
+});
+$('page').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.go2) return go(b.dataset.go2);
+  if (b.dataset.sned) { editing = b.dataset.sned; renderPage(); return $('snedit')?.focus(); }
+  if ('scancel' in b.dataset) { editing = null; return renderPage(); }
+  if (b.dataset.sngen) return styleAct('general', {id: b.dataset.sngen, project: true}, 'It holds for every project now');
+  if (b.dataset.sndel && confirm('Delete this note? Claude stops following it.')) styleAct('delete', {id: b.dataset.sndel, project: !!b.dataset.own}, 'Deleted the note');
+});
+$('page').addEventListener('keydown', e => { if (e.key === 'Escape' && editing) { editing = null; renderPage(); } });
 $('center').addEventListener('click', e => {
   if (e.target.id === 'editrules') act('/api/rulesfile/edit', {name: S.project.rules}, '').then(() => go('rules')).catch(() => {});
 });
@@ -638,8 +731,9 @@ function renderPage() {
   const pg = $('page');
   if (page === 'materials') pg.innerHTML = libraryPage();
   else if (page === 'rules') pg.innerHTML = rulesPage();
+  else if (page === 'style') drawKeeping(stylePage());
   else if (page === 'new') pg.innerHTML = newPage();
-  else if (page === 'project' && S.project && mtab === 'rules') pg.innerHTML = projectRulesPage();
+  else if (page === 'project' && S.project && mtab === 'rules') drawKeeping(projectRulesPage());
   else if (page === 'project' && !S.project) pg.innerHTML = `<div class="note"><div><b>Make your first project</b><span>A project keeps one job together: the drawing it started from, the plan, every export, its own materials and the rules file it uses.</span><button class="primary" id="firstnew">New project</button></div></div>`;
   else pg.innerHTML = `<div class="note"><div><b>Nothing to show here</b><span>This project has no plan or 3D file yet. Ask Claude to draw it.</span></div></div>`;
   if (page === 'new') setTimeout(() => $('pname')?.focus(), 0);
@@ -971,6 +1065,8 @@ $('extclose').addEventListener('click', () => { $('extbox').hidden = true; });
 setInterval(() => { if (!document.hidden && S) api('/api/state').then(d => { if (JSON.stringify(d.claude) !== JSON.stringify(S.claude)) { S.claude = d.claude; renderClaude(); } }).catch(() => {}); }, 5000);
 
 // ---- the Claude panel: the person's own Claude Code, with only the floor plan tools, one chat per project ----
+const attached = new Map(), atts = (s = chatScope || '') => attached.get(s) || [];  // per chat: the files waiting to be sent
+let sending = false;
 let C = {version: -1, items: [], running: false, turn_started: 0}, A = null, chatScope = null, chatAbort = null, doneSteps = 0;
 const md = s => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 function ideas() {
@@ -1013,13 +1109,19 @@ function renderChat() {
     <div class="ideas">${ideas().map(i => `<button type="button" data-idea="${esc(i)}">${esc(i)}</button>`).join('')}</div></div>`;
   let run = null;  // steps in a row fold into one line: what Claude does now, or how many it did
   for (const [i, it] of C.items.entries()) {
+    if (it.kind === 'tool' && it.style) {  // a preference Claude saved: always in sight, with an Undo
+      run = null;
+      const gone = it.style.did === 'remove', where = it.style.scope === 'project' ? `the notes for ${S?.project?.name || 'this project'}` : 'My style';
+      bits.push(`<div class="saved"><small>${it.undone ? 'Undone' : gone ? `Removed from ${esc(where)}` : `Saved to ${esc(where)}`}</small><span>${it.undone ? `<s>${esc(it.style.note.text)}</s>` : esc(it.style.note.text)}</span>${it.undone ? '' : `<button type="button" data-unstyle="${esc(it.id)}">Undo</button>`}</div>`);
+      continue;
+    }
     if (it.kind === 'tool') {
       if (!run) bits.push(run = {id: it.id || i, steps: []});
       run.steps.push(it);
       continue;
     }
     run = null;
-    if (it.kind === 'user') bits.push(`<p class="msg user">${esc(it.text)}</p>`);
+    if (it.kind === 'user') bits.push(`<div class="msg user">${it.files ? `<div class="got${it.text ? ' over' : ''}">${it.files.map(f => f.image ? `<button type="button" data-img="${esc(f.image)}" aria-label="Show ${esc(f.name)} large"><img loading="lazy" src="/api/assistant/image/${esc(f.image)}?scope=${encodeURIComponent(chatScope || '')}" alt="${esc(f.name)}"></button>` : `<span class="att"><span class="t">${esc(f.name)}</span></span>`).join('')}</div>` : ''}${esc(it.text)}</div>`);
     else if (it.kind === 'text') { if (it.text.trim()) bits.push(`<p class="msg">${md(it.text.trim())}</p>`); }
     else if (it.kind === 'error') bits.push(`<p class="msg error" role="alert">${esc(it.text)}</p>`);
     else if (it.kind === 'note') bits.push(`<p class="msg note">${esc(it.text)}</p>`);
@@ -1034,12 +1136,20 @@ function renderChat() {
     if (!el) { el = document.createElement('div'); el.className = 'bit'; log.append(el); }
     if (el.html !== h) el.innerHTML = el.html = h;
   });
-  $('chatin').disabled = !ready; $('chatsend').disabled = !ready;
+  $('chatin').disabled = !ready; $('chatsend').disabled = !ready || sending; $('chatclip').disabled = !ready;
+  const opts = S ? S.models.list.map(m => `<option value="${esc(m.id)}" ${m.id === S.models.picked ? 'selected' : ''}>${esc(m.name)}${m.hint ? ' · ' + esc(m.hint) : ''}</option>`).join('') : '';
+  if ($('chatmodel').html !== opts) $('chatmodel').innerHTML = $('chatmodel').html = opts;
+  $('chatmodel').disabled = !ready;
   $('chatin').placeholder = S?.project && page === 'project' ? `Ask Claude about ${S.project.name}` : 'Ask Claude about materials or rules';
   $('chatsend').hidden = C.running; $('chatstop').hidden = !C.running;
   $('chatnew').disabled = C.running || !C.items.length;
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
+$('chatlog').addEventListener('click', e => {
+  const b = e.target.closest('[data-unstyle]'); if (!b) return;
+  b.disabled = true;
+  act('/api/style/undo', {scope: chatScope || '', step: b.dataset.unstyle}, 'Undone').catch(() => { b.disabled = false; });
+});
 async function loadAssistant(refresh = false) {
   try { A = await api('/api/assistant/status' + (refresh ? '?refresh=1' : '')); } catch { A = {available: false}; }
   if (!A.available) { document.querySelector('aside.chat').hidden = true; document.querySelector('main').style.setProperty('--cw', '0px'); return; }
@@ -1051,7 +1161,7 @@ function switchChat() {  // each project has its own chat; the library has one t
   if (!A || !A.available) return;
   const s = scopeNow();
   if (s === chatScope) return renderChat();
-  chatScope = s; C = {version: -1, items: [], running: false, turn_started: 0}; doneSteps = 0;
+  chatScope = s; drawAtts(); C = {version: -1, items: [], running: false, turn_started: 0}; doneSteps = 0;
   chatAbort?.abort();
   renderChat();
   waitForChat(s);
@@ -1066,7 +1176,7 @@ async function waitForChat(scope) {  // the program answers when something chang
   }
 }
 // what Claude is doing, in words, for the view it is happening in
-const DOING = {validate: 'Checking the rules', preview: 'Looking at the drawing', preview_3d: 'Looking at the 3D model', get_plan: 'Reading the plan',
+const DOING = {remember_preference: 'Saving how you like it', forget_preference: 'Removing a style note', validate: 'Checking the rules', preview: 'Looking at the drawing', preview_3d: 'Looking at the 3D model', get_plan: 'Reading the plan',
   new_plan: 'Starting the plan', set_roof: 'Making the roof', export: 'Exporting', export_3d: 'Exporting the 3D model', sun_study: 'Studying the sun'};
 const VERB = {add: 'Adding', extend: 'Extending', update: 'Changing', remove: 'Removing', delete: 'Removing', set: 'Setting', reset: 'Resetting', get: 'Reading', list: 'Reading', view: 'Looking at', open: 'Opening', save: 'Saving', import: 'Importing', define: 'Making'};
 function doingNow() {
@@ -1093,7 +1203,7 @@ function onChat(d) {
   if (first) { $('chatlog').scrollTop = $('chatlog').scrollHeight; doneSteps = done; return tellFile(); }
   if (!was && d.running) picked = false;
   if (done !== doneSteps || (was && !d.running)) { doneSteps = done; showNewest(d.turn_started, was && !d.running); } else tellFile();
-  if (was && !d.running) api('/api/state').then(s => { S = s; render(); if (page === 'project' && mtab === 'materials') showStage(true); }).catch(() => {});
+  if (was && !d.running) newState().then(s => { S = s; render(); if (page === 'project' && mtab === 'materials') showStage(true); }).catch(() => {});
 }
 async function showNewest(since, ended) {  // what Claude just saved, in the middle
   if (page !== 'project' || !S?.project) return;
@@ -1113,11 +1223,45 @@ async function showNewest(since, ended) {  // what Claude just saved, in the mid
 }
 $('chatform').addEventListener('submit', async e => {
   e.preventDefault();
-  const text = $('chatin').value.trim();
-  if (!text || C.running) return;
-  try { const d = await api('/api/assistant/send', {text, scope: chatScope || ''}); $('chatin').value = ''; if (d.chat.scope === chatScope) onChat(d.chat); }
-  catch (x) { say(x.message, 'bad'); }
+  const text = $('chatin').value.trim(), scope = chatScope || '', files = atts();
+  if (!(text || files.length) || C.running || sending) return;
+  sending = true; $('chatsend').disabled = true;
+  try {
+    const d = await api('/api/assistant/send', {text, scope, files: files.map(({name, data}) => ({name, data}))});
+    if ($('chatin').value.trim() === text) $('chatin').value = '';
+    attached.set(scope, atts(scope).filter(f => !files.includes(f)));
+    if (d.chat.scope === (chatScope || '')) onChat(d.chat);
+  } catch (x) { say(x.message, 'bad'); }
+  sending = false; drawAtts(); renderChat();
 });
+// files for the next message: picked, dropped on the panel or pasted. Each chat keeps its own until they are sent
+function drawAtts() {
+  $('atts').innerHTML = atts().map((f, i) => `<span class="att">${f.data.startsWith('data:image/') ? `<img src="${esc(f.data)}" alt="">` : ''}<span class="t" title="${esc(f.name)}">${esc(f.name)}</span><button type="button" data-unatt="${i}" aria-label="Remove ${esc(f.name)}">×</button></span>`).join('');
+}
+async function attachFiles(list) {
+  const scope = chatScope || '';
+  if ($('chatin').disabled) return;
+  for (const f of list) {
+    const ext = (f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
+    if (!$('chatfile').accept.split(',').includes(ext)) { say(ext === '.dwg' ? `${f.name}: save the DWG as DXF first, then attach that.` : ext === '.heic' ? `${f.name}: save the photo as JPG first.` : `${f.name}: attach a picture (PNG, JPG), a PDF or a DXF.`, 'bad'); continue; }
+    if (f.size > 25 * 1048576) { say(`${f.name} is too big (25 MB at most).`, 'bad'); continue; }
+    if (atts(scope).length >= 10 || atts(scope).reduce((n, a) => n + a.size, f.size) > 40 * 1048576) { say('That is a lot for one message: send these first.', 'bad'); break; }
+    try { const data = await readAsDataURL(f); attached.set(scope, [...atts(scope), {name: f.name, size: f.size, data}]); } catch (x) { say(x.message, 'bad'); }
+  }
+  drawAtts(); $('chatin').focus();
+}
+$('atts').addEventListener('click', e => { const b = e.target.closest('[data-unatt]'); if (b) { attached.set(chatScope || '', atts().filter((_, i) => i !== +b.dataset.unatt)); drawAtts(); $('chatin').focus(); } });
+$('chatclip').addEventListener('click', () => { $('chatfile').value = ''; $('chatfile').click(); });
+$('chatfile').addEventListener('change', e => attachFiles([...e.target.files]));
+$('chatin').addEventListener('paste', e => {
+  const fs = [...e.clipboardData.files]; if (!fs.length) return;
+  e.preventDefault(); attachFiles(fs.map((f, i) => /^image\.\w+$/.test(f.name) ? new File([f], `pasted-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}${i ? '-' + i : ''}.png`, {type: f.type}) : f));
+});
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragover', e => { if (!hasFiles(e) || e.defaultPrevented) return; e.preventDefault(); const on = !!e.target.closest?.('aside.chat') && !$('chatin').disabled; chatPanel.classList.toggle('dropping', on); e.dataTransfer.dropEffect = on ? 'copy' : 'none'; });
+addEventListener('dragleave', e => { if (!e.relatedTarget) chatPanel.classList.remove('dropping'); });
+addEventListener('drop', e => { if (!hasFiles(e) || e.defaultPrevented) return; e.preventDefault(); chatPanel.classList.remove('dropping'); if (e.target.closest?.('aside.chat')) attachFiles([...e.dataTransfer.files]); });  // elsewhere: nothing, not the file in place of the app
+$('chatmodel').addEventListener('change', e => { const m = S.models.list.find(x => x.id === e.target.value); act('/api/settings', {chat_model: m.id}, `${m.id ? m.name : 'The default model'} answers from your next message`).catch(() => renderChat()); });
 $('chatin').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('chatform').requestSubmit(); } });
 $('chatstop').addEventListener('click', () => api('/api/assistant/stop', {scope: chatScope || ''}).catch(x => say(x.message, 'bad')));
 // the Claude panel's width: dragged by its left edge, or with the arrow keys; kept between sessions
@@ -1176,7 +1320,7 @@ $('chatlog').addEventListener('click', e => {
 function render() {
   if (!S) return;
   for (const u of ['m', 'ft']) $('u-' + u).setAttribute('aria-pressed', U() === u);
-  $('crumb').textContent = '/ ' + (page === 'project' ? (S.project?.name || 'No project open') : page === 'other' ? 'Other files' : page === 'materials' ? 'Library / Materials' : page === 'rules' ? 'Library / Rules files' : 'New project');
+  $('crumb').textContent = '/ ' + (page === 'project' ? (S.project?.name || 'No project open') : page === 'other' ? 'Other files' : page === 'materials' ? 'Library / Materials' : page === 'rules' ? 'Library / Rules files' : page === 'style' ? 'Library / My style' : 'New project');
   renderSide();
   renderClaude();
   renderMid();

@@ -198,14 +198,15 @@ function texFor(id, m) {
   }
   return texCache.get(key);
 }
-function matId(kind, rtype) {
-  let f = LOOK.finishes[SLOT[kind]];
-  if (f && typeof f === 'object') f = (rtype && f[rtype]) || f.default;
+function matId(p) {  // a part's own material, else its slot's finish (an element's slot is its kind's, not its shape's)
+  if (p.mat && LOOK.materials[p.mat]) return p.mat;
+  let f = LOOK.finishes[p.slot || SLOT[p.kind]];
+  if (f && typeof f === 'object') f = (p.rtype && f[p.rtype]) || f.default;
   return f && LOOK.materials[f] ? f : null;
 }
 const DEF = {glass: [0.1, 0], rail: [0.4, 0.3], guard: [0.4, 0.3]};
 function style(mesh) {
-  const p = mesh.userData, id = matId(p.kind, p.rtype), m = id ? LOOK.materials[id] : null, mat = mesh.material;
+  const p = mesh.userData, id = matId(p), m = id ? LOOK.materials[id] : null, mat = mesh.material;
   const map = m ? texFor(id, m) : null;
   const a = m ? m.opacity : p.fallback[3] / 255;
   mat.map = map;
@@ -231,7 +232,7 @@ for (const p of M.parts) {
 // three.js coords: x east, y up, z south. Tops are lighter than risers so each step reads.
 const stairMat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, clipShadows: true});
 function styleStairs() {
-  const id = matId('stair'), m = id ? LOOK.materials[id] : null;
+  const id = matId({kind: 'stair'}), m = id ? LOOK.materials[id] : null;
   stairMat.map = m ? texFor(id, m) : null;
   stairMat.roughness = m ? m.roughness : 0.8; stairMat.metalness = m ? m.metalness : 0;
   stairMat.needsUpdate = true;
@@ -245,7 +246,7 @@ const stairs = (M.stair_grids || []).map(g => {
 });
 function buildStair({g, mesh}, cap) {
   // a textured stair keeps the texture's colours; tops a touch lighter than risers so each step reads
-  const id = matId('stair'), m = id ? LOOK.materials[id] : null, textured = !!(m && m.map);
+  const id = matId({kind: 'stair'}), m = id ? LOOK.materials[id] : null, textured = !!(m && m.map);
   const base = textured ? (m.tint ? srgb(m.tint) : new THREE.Color(1, 1, 1)) : srgb(m ? m.color : g.rgba);
   const P = [], C = [], top = textured ? base.clone() : base.clone().offsetHSL(0, 0, 0.05), side = base.clone().multiplyScalar(0.78);
   const nx = g.h.length, ny = g.h[0].length, y0 = g.y0;
@@ -550,22 +551,62 @@ function focusRoom(i) {
 }
 $('rooms').addEventListener('click', e => { const b = e.target.closest('button'); if (b) focusRoom(+b.dataset.i); });
 
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 // --- pointer controls ----------------------------------------------------------------
 const ptrs = new Map();
-let mode = null, pinch = 0;
+let mode = null, pinch = 0, press = null, held = null;
+// in the app, furniture and free elements can be moved: a click picks one, dragging a picked one moves it (dragging
+// anything else turns the view, as always). The app's page (floorplanHooks) knows what may move and saves it.
+const byItem = {}, chosen = new Set();
+for (const list of Object.values(kinds)) for (const m of list) if (m.userData.item) (byItem[m.userData.item] ||= []).push(m);
+window.floorplanPick = ids => {
+  chosen.clear(); for (const id of ids) chosen.add(id);
+  for (const [id, ms] of Object.entries(byItem)) for (const m of ms) m.material.emissive?.set(chosen.has(id) ? 0x7a2408 : 0x000000);
+  dirty = true;
+};
+const aimAt = e => { const b = canvas.getBoundingClientRect(); ndc.set((e.clientX - b.left) / b.width * 2 - 1, -(e.clientY - b.top) / b.height * 2 + 1); ray.setFromCamera(ndc, cam); };
+function under(e) {  // the movable thing under the pointer, unless something stands in front of it
+  if (!window.floorplanHooks) return null;
+  aimAt(e);
+  const hit = ray.intersectObjects(Object.values(kinds).flat().filter(m => m.visible)).find(h => h.object.userData.kind === 'rail' || h.point.y <= cut + 0.001);
+  const id = hit?.object.userData.item;
+  return id && floorplanHooks.can(id) ? {id, at: hit.point.clone()} : null;
+}
+const spot = new THREE.Vector3(), level = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function carry(e) {
+  aimAt(e); level.constant = -held.at.y;
+  if (!ray.ray.intersectPlane(level, spot) || spot.distanceTo(held.at) > radius * 4) return;  // towards the horizon
+  const reach = Math.min(250, cv.dist * 12);
+  [held.dx, held.dy] = floorplanHooks.snap(held.id, (spot.x - held.at.x) * 1000, -(spot.z - held.at.z) * 1000, e.altKey, reach);
+  for (const id of chosen) for (const m of byItem[id] || []) m.position.set((m.userData.dx || 0) + held.dx / 1000, 0, (m.userData.dz || 0) - held.dy / 1000);
+  renderer.shadowMap.needsUpdate = true; dirty = true;
+}
+function putDown(keep) {
+  const h = held; held = null; mode = null; canvas.style.cursor = '';
+  if (!keep) h.dx = h.dy = 0;
+  for (const id of chosen) for (const m of byItem[id] || []) {
+    const u = m.userData; u.dx = (u.dx || 0) + h.dx / 1000; u.dz = (u.dz || 0) - h.dy / 1000; m.position.set(u.dx, 0, u.dz);
+  }
+  dirty = true; floorplanHooks.drop(h.dx, h.dy);
+}
+addEventListener('keydown', e => { if (!window.floorplanHooks || e.target.closest?.('input,select')) return; if (e.key === 'Escape' && held) return putDown(false); floorplanHooks.key(e); });
 const gap = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
   mode = ptrs.size === 2 ? 'pinch' : (e.button === 2 || e.shiftKey ? 'pan' : 'rot');
-  if (mode === 'pinch') pinch = gap();
+  if (mode === 'pinch') { pinch = gap(); if (held) putDown(false); mode = 'pinch'; }
+  press = ptrs.size === 1 && e.button === 0 ? {x: e.clientX, y: e.clientY, far: 0} : null;
+  if (press && !e.shiftKey && chosen.size) { const u = under(e); if (u && chosen.has(u.id)) { held = {...u, dx: 0, dy: 0}; mode = 'item'; canvas.style.cursor = 'grabbing'; } }
   anim = null; touched = true;
 });
 canvas.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y;
   p.x = e.clientX; p.y = e.clientY;
+  if (press) press.far = Math.max(press.far, Math.hypot(e.clientX - press.x, e.clientY - press.y));
+  if (mode === 'item') { if (press.far >= 4) carry(e); return; }
   if (mode === 'rot') {
     cv.az -= dx * 0.35; cv.el = Math.min(89.9, Math.max(3, cv.el + dy * 0.3));
   } else if (mode === 'pan') {
@@ -578,11 +619,13 @@ canvas.addEventListener('pointermove', e => {
   }
   dirty = true;
 });
-const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2 && mode === 'pinch') mode = 'rot'; };
+const up = e => {
+  if (held) putDown(e.type === 'pointerup' && press.far >= 4);
+  else if (e.type === 'pointerup' && press && press.far < 4 && window.floorplanHooks) floorplanHooks.pick(under(e)?.id, e.shiftKey);  // a click
+  press = null; ptrs.delete(e.pointerId); if (ptrs.size < 2 && mode === 'pinch') mode = 'rot'; };
 canvas.addEventListener('pointerup', up);
 canvas.addEventListener('pointercancel', up);
 canvas.addEventListener('wheel', e => { e.preventDefault(); anim = null; touched = true; cv.dist = Math.min(radius * 8, Math.max(radius * 0.25, cv.dist * Math.exp(e.deltaY * 0.0012))); dirty = true; }, {passive: false});
-const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 canvas.addEventListener('dblclick', e => {
   const b = canvas.getBoundingClientRect();
   ndc.set((e.clientX - b.left) / b.width * 2 - 1, -(e.clientY - b.top) / b.height * 2 + 1);

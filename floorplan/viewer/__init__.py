@@ -62,6 +62,8 @@ def look_json(rules: dict, ids=None, texture_url=None) -> dict:
 
 def _fallback(rules: dict, plan: Plan, p) -> list:
     """The plain colour a part has when its finish is null."""
+    if p.item and p.plain:  # an element or a piece of furniture: its kind's own colour
+        return list(p.plain)
     col = rules["model3d"]["colors"]
     if p.kind == "floor":
         c = room_type_rules(rules, plan.room(p.room).type).get("fill", [230, 230, 230])
@@ -110,7 +112,7 @@ def model_json(plan: Plan, rules: dict, rules_name: str = "defaults", texture_ur
                          "rgba": list(rules["model3d"]["colors"].get("stair", [214, 208, 196]))[:3] + [255],
                          "storey": g.storey}
                         for g in stair_geoms(plan, rules) for xs, ys, h in [g.height_grid()]],
-        "parts": [{"name": p.name, "kind": p.kind, "rgba": list(p.rgba), "fallback": _fallback(rules, plan, p), "room": p.room,
+        "parts": [{"name": p.name, "kind": p.kind, "slot": p.slot, "mat": p.material if p.own else None, "item": p.item, "rgba": list(p.rgba), "fallback": _fallback(rules, plan, p), "room": p.room,
                    "rtype": plan.room(p.room).type if p.room else None, "storey": p.storey,
                    "pos": _to_three(p.mesh.triangles)} for p in m.parts if p.kind != "stair"],
         "cap_rgba": list(rules["model3d"]["colors"]["wall_cut"])[:3] + [255],

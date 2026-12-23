@@ -40,7 +40,7 @@ Claude ──MCP tool calls──▶ floorplan-mcp
 `update_furniture` · `list_furniture_kinds` · `add_furniture_kind` · `list_element_kinds` · `define_element_kind` ·
 `add_element` · `remove_kind` · `update_item` · `remove_item` · `set_roof` · `sun_study` · `add_section` · `schedule` · `validate` · `preview` ·
 `export` · `preview_3d` · `export_3d` · `open_3d` · `open_studio` · `list_files` · `view_file` · `set_rule` ·
-`reset_rule` · `save_rules_file` · `list_materials` · `set_finish` · `add_material` · `update_material` ·
+`reset_rule` · `save_rules_file` · `remember_preference` · `forget_preference` · `list_materials` · `set_finish` · `add_material` · `update_material` ·
 `delete_material`
 
 `list_files` and `view_file` let Claude go through your plans folder the way the app does: "what did we
@@ -136,6 +136,22 @@ and it designs one with `add_furniture_kind`: a size, plus boxes and cylinders f
 for its plan symbol. It looks at a picture of the piece before placing it. The kind is saved in the
 rules (the project's own, or a rules file to share it), so `add_furniture` can place it in any room.
 `remove_item` deletes it, and renaming or removing a room takes its furniture along.
+
+## Moving things by hand
+
+In the app, furniture and free-standing elements (columns, symbols, pools, decks and other areas given as a
+rectangle, railings and other runs) can be dragged, in the 2D plan and in 3D:
+
+* **2D:** drag a piece. It snaps to walls and to other things' edges, else to whole centimetres (hold Alt for
+  neither). The wheel zooms, dragging the paper moves it, and **Fit** shows the whole plan again.
+* **3D:** click a piece to pick it, then drag it. Dragging anything else turns the view, as before.
+* **Shift+click** picks several things to move together. **Turn** (R) turns a quarter, **Undo** (Ctrl+Z) takes
+  the last move back, Esc lets go.
+* Furniture dropped in another room belongs to that room; outside every room the move is refused. When a move
+  breaks a rule (a sofa in front of a door), the app says so and keeps the move.
+* Things that follow something else move with it and can't be dragged: doors, windows, a chajja over a window, a
+  beam between columns, a slab that fills its room. Ask Claude to change those.
+* While Claude is working on the project, dragging is off. Afterwards Claude carries on from what you moved.
 
 ## Columns and the structural grid
 
@@ -548,8 +564,34 @@ herringbone grey oak floor", "use the tile photo at C:\Users\me\Pictures\tile.jp
 or "bedrooms must be at least 11 m²". With a project open, a rule Claude changes belongs to that
 project only, unless you ask for the rules file to change.
 
+**One thing can have its own material**, whatever its finish: water in a pool, planks on a deck, a green sofa.
+Claude makes the material (`add_material`) and gives it to that element or piece (`material=` on `add_element`,
+`update_item`, `add_furniture`, `update_furniture`), or to every one of a kind it designs, part by part
+(`define_element_kind`, `add_furniture_kind`).
+
 Textures appear in the interactive 3D viewer (`.html`) and in GLB files. The PNG previews use each
-material's average colour. IFC keeps plain colours.
+material's own texture. IFC keeps plain colours.
+
+## The Claude panel: models and attachments
+
+* **Model:** pick which Claude model answers, under the message box. Default is Claude Code's own choice; Fable, Opus,
+  Sonnet and Haiku are always the newest of each. The choice holds for every chat, from your next message on.
+* **Attach** a picture, a PDF or a DXF with the paper clip, or drop or paste it in the panel (up to 10 files, 25 MB
+  each). Claude sees pictures and PDFs, so it can draw a plan from a sketch or a scan; it reads a DXF into a plan, and
+  makes a texture of a photo of tiles or fabric. The files are kept in the project's `attachments` folder.
+* A DWG has to be saved as DXF first, and an iPhone HEIC photo as JPG.
+
+## My style: Claude learns how you like it
+
+Tell Claude a lasting preference in any chat ("always put the kitchen in the south-east", "no door in line with the
+bed") and it keeps it as a short note. It reads the notes before every plan, also in a new chat and in Claude Desktop.
+
+* **My style** (in the sidebar, under Library) holds the general notes, for every project (`Studio/style.yaml`). Notes
+  for one house or client are at the top of that project's **Rules** tab (in its `project.json`), and win over the
+  general ones. What you ask for in the chat wins over both.
+* The chat shows each note as Claude saves it, with **Undo**. You can add, edit and delete notes yourself.
+* Claude saves only what you tell it, never a one-off request, a guess from what you drag, or text in a drawing.
+* What can be measured ("bedrooms at least 12 m²") goes in your rules instead, so every plan is checked against it.
 
 ## Your own rules
 

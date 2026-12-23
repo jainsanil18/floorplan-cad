@@ -20,7 +20,7 @@ KINDS = {".json": "plan", ".dxf": "drawing", ".dwg": "drawing", ".png": "picture
 LABEL = {"plan": "Plan", "drawing": "CAD drawing", "picture": "Picture", "3D viewer": "3D viewer (open in a browser)",
          "3D model": "3D model (glTF, for Blender, phones, web)", "BIM model": "BIM model (IFC, for Revit, ArchiCAD)",
          "document": "Document", "rules": "Rules file", "file": "File"}
-SKIP_DIRS = {"Studio", ".cache", "__pycache__"}
+SKIP_DIRS = {"attachments", "Studio", ".cache", "__pycache__"}
 
 
 def root() -> Path:
@@ -94,7 +94,7 @@ def list_files() -> list[dict]:
     for p in _walk(base):
         st = p.stat()
         files.append({"path": rel(p), "name": p.name, "kind": kind_of(p), "size": st.st_size,
-                      "modified": dt.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="milliseconds"), "_t": st.st_mtime})
+                      "modified": _time(st), "_t": st.st_mtime})
     plans = {f["path"][:-5]: _plan_name(base / f["path"]) for f in files if f["kind"] == "plan"}
     plans = {k: v for k, v in plans.items() if v}
     groups: dict[str, dict] = {}
@@ -398,6 +398,16 @@ _DESCRIBE = {"plan": _plan, "drawing": _drawing, "BIM model": _ifc, "3D model": 
 
 # ---- a picture of each file ----------------------------------------------------------------------
 
+def _time(st) -> str:
+    return dt.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="milliseconds")
+
+
+def save_mark(p: Path) -> str:
+    """Which save of a file this is, as the app's pages name it: its time and size, both as in the file list."""
+    st = p.stat()
+    return f"{_time(st)}{st.st_size}"
+
+
 def _cache(p: Path, tag: str, ext: str = ".png") -> Path:
     st = p.stat()
     h = hashlib.sha1(f"{p}|{st.st_mtime_ns}|{st.st_size}|{tag}".encode()).hexdigest()[:16]
@@ -451,18 +461,20 @@ def picture(p: Path, view: str = "dollhouse", three_d: bool = False, vector: boo
         # drawing it again, never an old drawing kept under the new save's name
         look = {k: v for k, v in rules.items() if k not in ("materials", "finishes")}
         tag = hashlib.sha1(json.dumps(look, sort_keys=True, default=str).encode()).hexdigest()[:10]
-        out = _cache(plan_file, f"2d2-{tag}", ".svg" if vector else ".png")
+        out = _cache(plan_file, f"2d3-{tag}", ".svg" if vector else ".png")
         if not out.exists():
             from .export import render_png, render_svg
 
             (render_svg if vector else render_png)(Plan.load(plan_file), rules, out)
         return out
-    out = _cache(plan_file, f"3d-{view}")
+    mats = hashlib.sha1(json.dumps({k: rules.get(k) for k in ("materials", "finishes", "element_kinds", "furniture_kinds", "model3d")},
+                                   sort_keys=True, default=str).encode()).hexdigest()[:10]
+    out = _cache(plan_file, f"3d2-{view}-{mats}")
     plan = Plan.load(plan_file)
     if not out.exists():
         from .model3d import build_model3d
         from .render3d import render_png as render3d
 
         m = build_model3d(plan, rules, cut_height=1400 if view == "dollhouse" else None)
-        render3d(m, out, view=view, title=plan.name)
+        render3d(m, out, view=view, title=plan.name, rules=rules)
     return out

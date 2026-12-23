@@ -61,6 +61,24 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset
 .pane{position:relative;flex:1;min-height:0;background:#fff}
 .pane[data-pane="3d"]{background:var(--soft)}
 .pane img,.view.plan .pane iframe{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+/* what can be dragged on the plan: nothing shows until the pointer is on it */
+.pane[data-pane="2d"]{overflow:hidden;touch-action:none}
+#sheet{position:absolute;left:0;top:0;width:100%;height:100%}
+#items{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;touch-action:none}
+#items path{fill:none;stroke:none;vector-effect:non-scaling-stroke}
+#items .hit{fill:transparent;stroke:transparent;stroke-width:9px;pointer-events:all;cursor:grab;touch-action:none}
+#items.off .hit{pointer-events:none}
+#items .edge{fill-rule:evenodd}
+#items .it:hover .edge{stroke:var(--acc);stroke-width:1.5px;fill:rgba(255,74,28,.06)}
+#items .it.sel .edge{stroke:var(--acc);stroke-width:2px;fill:rgba(255,74,28,.12)}
+#items .it.moved .line{stroke:#222;stroke-width:1.2px}
+#items .it.moved .edge{fill:rgba(255,255,255,.8);stroke:var(--acc);stroke-width:2px}
+#items .was{fill:rgba(255,255,255,.78);fill-rule:evenodd}
+#items.dragging .hit{cursor:grabbing}
+#tools{position:absolute;z-index:2;left:12px;bottom:12px;display:flex;align-items:center;gap:6px;padding:5px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14);font-size:13px;max-width:calc(100% - 24px)}
+#tools b{font-weight:600;padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tools span{color:var(--mute);padding-right:6px;white-space:nowrap}
+#tools button{min-height:30px;font-size:13px;padding:0 11px}
 .pane iframe.next{z-index:0}.pane iframe.now{z-index:1}
 .pane .wait{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:#5f5f5f;font-size:14px;text-align:center;padding:20px}
 .pane[data-pane="3d"] .wait{color:var(--mute)}
@@ -121,11 +139,12 @@ function setMode(m) {
   for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', b.dataset.mode === m);
   for (const k of ['2d', '3d']) pane(k).hidden = k !== m;
   if (parent !== window) parent.postMessage({type: 'floorplan-view', view: m}, location.origin);
-  catchUp();
+  tools(); zoom(); catchUp();
 }
 function status() {
   const first = shown[mode] === null;
-  $('live').innerHTML = working ? `<i></i><b>${esc(doing || 'Claude is working')}</b>` : drawing && !first ? '<i></i>Drawing the changes…' : '';
+  $('live').innerHTML = working ? `<i></i><b>${esc(doing || 'Claude is working')}</b>` : pending ? '<i></i>Saving…' : drawing && !first && !note ? '<i></i>Drawing the changes…' : esc(note);
+  if (note) $('live').title = note; else $('live').removeAttribute('title');
 }
 function wait(m, text) {  // words in an empty view; never over a drawing
   const p = pane(m); let w = p.querySelector('.wait');
@@ -136,11 +155,166 @@ function wait(m, text) {  // words in an empty view; never over a drawing
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rest = ms => new Promise(r => { const t = setTimeout(done, ms); function done() { clearTimeout(t); wake = null; r(); } wake = done; });
 async function draw2d() {
-  const img = new Image(); img.alt = 'The plan, as AutoCAD will show it';
-  img.src = `/api/file/picture?path=${enc(path)}&fmt=svg&s=${enc(want())}`;
-  await img.decode();
-  pane('2d').replaceChildren(img);
+  const r = await fetch(`/api/file/picture?path=${enc(path)}&fmt=svg&s=${enc(want())}`);
+  if (!r.ok) throw new Error('the drawing could not be made');
+  const text = await r.text(), img = new Image(), url = URL.createObjectURL(new Blob([text], {type: 'image/svg+xml'}));
+  img.alt = 'The plan, as AutoCAD will show it'; img.src = url;
+  try { await img.decode(); } finally { URL.revokeObjectURL(url); }
+  const mm = text.match(/data-mm="([^"]+)"/), box = text.match(/viewBox="([^"]+)"/);
+  let sh = $('sheet'); if (!sh) { sh = document.createElement('div'); sh.id = 'sheet'; pane('2d').prepend(sh); }
+  sh.querySelector('img')?.remove(); wait('2d', ''); sh.prepend(img); zoom();
+  paper = mm && box ? {mm: mm[1].split(' ').map(Number), box: box[1]} : null;
+  await layItems();
 }
+
+// ---- moving things by hand: furniture and free elements, dragged on the plan. A drag shows at once; it is then saved
+// to the plan file, which is drawn again. One change is saved at a time, in the order they were made.
+// the wheel zooms at the pointer, dragging the paper moves it; the place is kept while the plan is drawn again
+let eye = {k: 1, x: 0, y: 0}, pan = null;  // times the pane's size, and the sheet's corner in the pane, px
+function zoom(k = eye.k, at = null) {
+  const p = pane('2d'), sh = $('sheet'), W = p?.clientWidth, H = p?.clientHeight; if (!sh || !W) return;  // no plan on screen yet
+  k = Math.min(16, Math.max(1, k));
+  if (at) { eye.x = at[0] - (at[0] - eye.x) * k / eye.k; eye.y = at[1] - (at[1] - eye.y) * k / eye.k; }
+  eye.k = k; eye.x = Math.min(0, Math.max(W - W * k, eye.x)); eye.y = Math.min(0, Math.max(H - H * k, eye.y));
+  Object.assign(sh.style, {left: eye.x + 'px', top: eye.y + 'px', width: k * 100 + '%', height: k * 100 + '%'});
+  p.style.cursor = k > 1 ? (pan ? 'grabbing' : 'move') : '';
+}
+addEventListener('wheel', e => {
+  const p = e.target.closest?.('[data-pane="2d"]'); if (!p || !$('sheet')) return;
+  e.preventDefault(); if (drag) return;
+  const r = p.getBoundingClientRect(), was = eye.k > 1;
+  zoom(eye.k * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0016)), [e.clientX - r.left, e.clientY - r.top]);
+  if (was !== eye.k > 1) tools();
+}, {passive: false});
+addEventListener('resize', () => zoom());
+
+let paper = null, movable = null, picked = new Set(), drag = null, pending = 0, undos = 0, stale = false, note = '', line = Promise.resolve();
+const old = new Set();                   // saves this page has replaced itself: the app may still name one for a moment
+const LEN = mm => FT ? FTIN(Math.abs(mm)) : (Math.abs(mm) / 1000).toFixed(2) + ' m';
+const px = ([x, y]) => { const [a, d, e, f] = paper.mm; return `${(a * x + e).toFixed(0)} ${(d * y + f).toFixed(0)}`; };
+const ringPath = rings => rings.map(r => 'M' + r.map(px).join('L') + 'Z').join('');
+const bounds = i => { const p = i.rings.flat(); return [Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))]; };
+async function layItems() {
+  if (drag || pending) { stale = true; return; }  // not under a hand; the last change's own drawing lays them
+  let d; try { d = await api('/api/plan/items?path=' + enc(path)); } catch { d = {items: [], rooms: [], undo: 0}; }
+  if (drag || pending) { stale = true; return; }
+  stale = false; movable = d; undos = d.undo;
+  for (const i of d.items) i.box = bounds(i);
+  picked = new Set([...picked].filter(id => d.items.some(i => i.id === id)));
+  if (mode !== '2d' || !paper) return tools();
+  let s = $('items');
+  if (!s) { s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.id = 'items'; $('sheet').append(s); }
+  s.setAttribute('viewBox', paper.box);
+  s.innerHTML = d.items.map(i => { const r = ringPath(i.rings); return `<g class="it" data-id="${esc(i.id)}"><title>${esc(i.name)} · drag to move</title><path class="edge" d="${r}"/>${i.lines.length ? `<path class="line" d="${i.lines.map(l => 'M' + l.map(px).join('L')).join('')}"/>` : ''}<path class="hit" d="${r}"/></g>`; }).join('');
+  tools();
+}
+function tools() {  // what is picked, and what can be done with it; not there while nothing is
+  if (!movable) return;
+  const s = $('items');
+  s?.classList.toggle('off', working);
+  for (const g of s?.querySelectorAll('.it') || []) g.classList.toggle('sel', picked.has(g.dataset.id));
+  for (const f of document.querySelectorAll('[data-pane="3d"] iframe.now')) f.contentWindow.floorplanPick?.(working ? [] : [...picked]);
+  let t = $('tools');
+  if (!t) { t = document.createElement('div'); t.id = 'tools'; document.querySelector('.panes').append(t); }
+  const on = movable.items.filter(i => picked.has(i.id));
+  const near = mode === '2d' && eye.k > 1;
+  t.hidden = !near && (working || (!on.length && !undos));
+  t.innerHTML = (on.length && !working ? `<b>${on.length === 1 ? esc(on[0].name) : on.length + ' things'}</b>${mode === '3d' ? '<span>drag it to move</span>' : ''}<button data-act="turn" title="Turn a quarter (R)">Turn</button>` : '')
+    + (undos && !working ? '<button data-act="undo" title="Undo the last move (Ctrl+Z)">Undo</button>' : '') + (near ? '<button data-act="fit" title="See the whole plan">Fit</button>' : '');
+}
+function edit(what, ids, dx = 0, dy = 0) {
+  pending++; note = '';
+  line = line.then(async () => {
+    try {
+      const r = await api('/api/plan/change', {path, do: what, ids, dx, dy});
+      old.add(plan.save); old.delete(r.save); plan.save = r.save; undos = r.undo; looks++;
+      if (r.warnings.length) note = r.warnings[0].replace(/^./, c => c.toUpperCase());
+    } catch (e) { note = e.message; looks++; }  // drawn again as it was
+    pending--;
+    if (!pending) { if (parent !== window) parent.postMessage({type: 'floorplan-edited', path}, location.origin); status(); catchUp(); }
+  });
+}
+function snapped(dx, dy, free, me = drag.box, reach = Math.min(250, 9 * drag.mm)) {  // against walls and other things' edges when close, else to whole centimetres
+  if (!free) {
+    const others = [];
+    const cx = (me[0] + me[2]) / 2 + dx, cy = (me[1] + me[3]) / 2 + dy;
+    const room = movable.rooms.find(r => cx >= r.box[0][0] && cx <= r.box[1][0] && cy >= r.box[0][1] && cy <= r.box[1][1]);
+    if (room) others.push([...room.box[0], ...room.box[1]]);
+    for (const i of movable.items) if (!picked.has(i.id) && (!room || i.storey === room.storey) && i.box[0] < me[2] + dx + 1500 && i.box[2] > me[0] + dx - 1500 && i.box[1] < me[3] + dy + 1500 && i.box[3] > me[1] + dy - 1500) others.push(i.box);
+    const near = (k, d) => { let best = null; for (const o of others) for (const a of [k, k + 2]) for (const b of [k, k + 2]) { const g = o[b] - me[a] - d; if (Math.abs(g) < reach && (best === null || Math.abs(g) < Math.abs(best))) best = g; } return best; };
+    const gx = near(0, dx), gy = near(1, dy);
+    return [gx === null ? Math.round(dx / 10) * 10 : dx + gx, gy === null ? Math.round(dy / 10) * 10 : dy + gy];
+  }
+  return [Math.round(dx), Math.round(dy)];
+}
+function grab(e) {
+  const g = e.target.closest?.('#items .it');
+  if (!g) {  // the paper itself: moves when zoomed in; a click lets go of what is picked
+    const p = e.target.closest?.('[data-pane="2d"]'); if (!p || e.button > 1) return;
+    pan = {x: e.clientX, y: e.clientY, pid: e.pointerId, far: 0}; p.setPointerCapture(e.pointerId); e.preventDefault(); window.focus(); zoom();
+    return;
+  }
+  if (e.button || working) return;
+  e.preventDefault(); getSelection()?.removeAllRanges(); window.focus();
+  const id = g.dataset.id, had = picked.has(id);
+  if (e.shiftKey) had ? picked.delete(id) : picked.add(id); else if (!had) picked = new Set([id]);
+  tools();
+  if (!picked.has(id)) return;
+  const s = $('items'), m = s.getScreenCTM(), on = movable.items.filter(i => picked.has(i.id)), me = on.find(i => i.id === id);
+  drag = {x: e.clientX, y: e.clientY, pid: e.pointerId, mm: 1 / (m.a * paper.mm[0]), box: [...me.box], on, dx: 0, dy: 0, moved: false};
+  g.querySelector('.hit').setPointerCapture(e.pointerId);
+}
+function pull(e) {
+  if (pan && e.pointerId === pan.pid) {
+    const X = e.clientX - pan.x, Y = e.clientY - pan.y;
+    pan.far += Math.abs(X) + Math.abs(Y); pan.x = e.clientX; pan.y = e.clientY; eye.x += X; eye.y += Y; return zoom();
+  }
+  if (!drag || e.pointerId !== drag.pid) return;
+  const X = e.clientX - drag.x, Y = e.clientY - drag.y, s = $('items');
+  if (!drag.moved) {
+    if (Math.hypot(X, Y) < 4) return;  // a click, not a drag
+    drag.moved = true; s.classList.add('dragging');
+    for (const i of drag.on) {
+      const w = document.createElementNS('http://www.w3.org/2000/svg', 'path'); w.setAttribute('class', 'was'); w.setAttribute('d', ringPath(i.rings)); s.prepend(w);
+      s.querySelector(`[data-id="${CSS.escape(i.id)}"]`).classList.add('moved');
+    }
+  }
+  [drag.dx, drag.dy] = snapped(X * drag.mm, -Y * drag.mm, e.altKey);
+  shift(drag);
+  $('live').textContent = far(drag.dx, drag.dy);
+}
+const far = (dx, dy) => [dx && `${LEN(dx)} ${dx > 0 ? 'right' : 'left'}`, dy && `${LEN(dy)} ${dy > 0 ? 'up' : 'down'}`].filter(Boolean).join(', ');
+// the same in 3D: the 3D page asks here what may move and where it snaps, and says where it was put down
+const hooks = {
+  can: id => !working && !!movable?.items.some(i => i.id === id),
+  pick(id, more) { if (working) return; if (!id) picked.clear(); else if (more) picked.has(id) ? picked.delete(id) : picked.add(id); else picked = new Set([id]); tools(); },
+  snap(id, dx, dy, free, reach) { const r = snapped(dx, dy, free, movable.items.find(i => i.id === id).box, reach); $('live').textContent = far(...r).replace('up', 'back').replace('down', 'forward'); return r; },
+  drop(dx, dy) { if (!(dx || dy)) return status(); for (const i of movable.items) if (picked.has(i.id)) i.box = [i.box[0] + dx, i.box[1] + dy, i.box[2] + dx, i.box[3] + dy]; edit('move', [...picked], dx, dy); status(); },
+  key: e => keys(e),
+};
+function shift(d) {
+  for (const i of d.on) $('items').querySelector(`[data-id="${CSS.escape(i.id)}"]`).setAttribute('transform', `translate(${((i.at?.[0] || 0) + d.dx) * paper.mm[0]} ${((i.at?.[1] || 0) + d.dy) * paper.mm[1]})`);
+}
+function drop(e, put = true) {
+  if (pan && (e.pointerId === undefined || e.pointerId === pan.pid)) { const still = pan.far < 4; pan = null; zoom(); if (still && picked.size) { picked.clear(); tools(); } return; }
+  if (!drag || (e.pointerId !== undefined && e.pointerId !== drag.pid)) return;
+  const d = drag; drag = null; $('items').classList.remove('dragging');
+  if (!put || !(d.dx || d.dy)) {
+    d.dx = d.dy = 0; if (d.moved) shift(d);
+    note = ''; status(); if (!pending) shown['2d'] !== want() ? catchUp() : stale && layItems(); return;
+  }
+  for (const i of d.on) { i.at = [(i.at?.[0] || 0) + d.dx, (i.at?.[1] || 0) + d.dy]; i.box = [i.box[0] + d.dx, i.box[1] + d.dy, i.box[2] + d.dx, i.box[3] + d.dy]; }
+  edit('move', d.on.map(i => i.id), d.dx, d.dy); status();
+}
+addEventListener('pointerdown', grab); addEventListener('pointermove', pull); addEventListener('pointerup', drop); addEventListener('pointercancel', e => drop(e, false));
+addEventListener('keydown', keys);
+function keys(e) {
+  if (!plan || working) return;
+  if (e.key === 'Escape' && (drag || picked.size)) { if (drag) drop({}, false); else { picked.clear(); tools(); } e.stopImmediatePropagation(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undos && !drag) { e.preventDefault(); edit('undo'); status(); }
+  else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && picked.size && !drag) { edit('turn', [...picked]); status(); }
+}
+
 async function draw3d() {
   const p = pane('3d'), old = p.querySelector('iframe.now'), f = document.createElement('iframe');
   f.title = '3D view'; f.className = 'next';
@@ -156,14 +330,16 @@ async function draw3d() {
     for (let i = 0; old && i < 200 && old.contentWindow.floorplanState().busy; i++) await sleep(50);  // not while it is being turned
     if (old) w.floorplanRestore(old.contentWindow.floorplanState());
     if (!p.hidden) await Promise.race([sleep(1000), new Promise(r => w.requestAnimationFrame(() => w.requestAnimationFrame(r)))]);  // its first picture is there
-    f.className = 'now'; if (old) { old.contentWindow.floorplanClose?.(); old.remove(); } wait('3d', '');
+    w.floorplanHooks = hooks; await layItems(); w.floorplanPick(working ? [] : [...picked]);
+    const keysHere = old && document.activeElement === old;  // the keyboard stays with the model: Ctrl+Z right after a move
+    f.className = 'now'; if (old) { old.contentWindow.floorplanClose?.(); old.remove(); } if (keysHere) w.focus(); wait('3d', '');
   } catch (e) { try { f.contentWindow.floorplanClose?.(); } catch {} f.remove(); throw e; }
 }
 async function catchUp() {  // until the view on screen and the tables show the newest save
-  if (busy) return;
+  if (busy || pending) return;
   busy = true;
   let failed = 0;
-  while (failed < 3 && (shown[mode] !== want() || plan.facts !== want())) {
+  while (failed < 3 && !pending && (shown[mode] !== want() || plan.facts !== want())) {
     const m = mode, save = want(), t0 = performance.now();
     try {
       if (shown[m] !== save) {
@@ -198,14 +374,15 @@ async function catchUp() {  // until the view on screen and the tables show the 
 }
 addEventListener('message', e => {
   if (e.origin !== location.origin || e.data?.type !== 'floorplan-live' || !plan || e.data.path !== path) return;
-  const d = e.data, moved = d.save && d.save !== plan.save;
-  if (moved) plan.save = d.save;
+  const d = e.data, moved = d.save && d.save !== plan.save && !old.has(d.save);
+  if (moved) { plan.save = d.save; note = ''; }
   if (look !== null && d.look !== look) looks++;
   look = d.look;
   const ended = working && !d.working;
   if (working !== d.working) { working = d.working; $('factsbtn').innerHTML = factsText(); }
   doing = d.doing || '';
-  status();
+  if (working && drag) drop({}, false);
+  status(); if (movable) tools();
   if (ended && wake) wake();  // finished: show the last of it now
   catchUp();
 });
@@ -292,6 +469,9 @@ async function main() {
     }
     const b = e.target.closest('[data-act]'); if (!b) return;
     try {
+      if (b.dataset.act === 'turn') { edit('turn', [...picked]); return status(); }
+      if (b.dataset.act === 'fit') { zoom(1); return tools(); }
+      if (b.dataset.act === 'undo') { edit('undo'); return status(); }
       if (b.dataset.act === 'facts') { const on = $('facts').hidden; $('facts').hidden = !on; return b.setAttribute('aria-expanded', on); }
       if (b.dataset.act === 'full') return full(!$('viewer').classList.contains('full'));
       if (b.dataset.act === 'reveal') { await api('/api/file/reveal', {path}); ($('live') || $('msg')).textContent = 'Opened its folder.'; }

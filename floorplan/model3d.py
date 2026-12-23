@@ -46,6 +46,10 @@ class Part:
     room: str | None = None
     storey: int = 0
     material: str | None = None  # id in rules['materials'], or None for a plain colour
+    slot: str | None = None  # whose finish it takes when it has no material of its own
+    own: bool = False  # material is its own (an element's or a piece's), not its slot's finish
+    plain: tuple[int, int, int, int] | None = None  # its colour without a material
+    item: str | None = None  # the id of the furniture or element it belongs to
 
 
 @dataclass
@@ -289,11 +293,12 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         H = wall_height(plan, rules, s)
         pre = f"{storey_name(plan, s)}: " if n > 1 else ""
 
-        def add(name, kind, mesh, color, room=None, rtype=None, _s=s, _pre=pre, slot=None):
+        def add(name, kind, mesh, color, room=None, rtype=None, _s=s, _pre=pre, slot=None, own=None, item=None):
             if mesh is not None and len(mesh.faces):
                 slot = slot or SLOT.get(kind)
-                mid = MAT.finish(rules, slot, rtype) if slot else None
-                parts.append(Part(_pre + name, kind, mesh, MAT.rgba(rules, mid) if mid else rgba(color), room, _s, mid))
+                mid = own or (MAT.finish(rules, slot, rtype) if slot else None)
+                parts.append(Part(_pre + name, kind, mesh, MAT.rgba(rules, mid) if mid else rgba(color), room, _s, mid,
+                                  slot, bool(own), rgba(color), item))
 
         geo = wall_geometry(sub, rules)
         holes = openings_above(plan, rules, s)
@@ -301,6 +306,7 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
         gs = placed(geoms(plan, rules, s))  # columns, chajjas, shafts, beams ... of this storey
         cols = joined(gs)
         lv = levels(gs)
+        lv_mat = [MAT.own(rules, g.el.material, g.info.get("material")) for g in gs if g.level is not None]
         sunk = unary_union([reg for reg, off in lv if off < 0]) if any(off < 0 for _, off in lv) else None
         foot = unary_union([r.poly() for r in sub.rooms]).buffer(ext / 2, join_style="mitre")
         if void is not None:
@@ -347,10 +353,10 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
             if cols is not None:
                 area = area.difference(cols)
             if lv_all is not None:  # a sunken or raised part: its floor at its own level
-                for reg, off in lv:
+                for (reg, off), own in zip(lv, lv_mat):
                     part = area.intersection(reg)
                     if not part.is_empty:
-                        add(f"floor: {r.name} ({'+' if off > 0 else ''}{off:.0f})", "floor", prism(part, E + off, E + off + FLOOR_MM), fill, r.name, r.type)
+                        add(f"floor: {r.name} ({'+' if off > 0 else ''}{off:.0f})", "floor", prism(part, E + off, E + off + FLOOR_MM), fill, r.name, r.type, own=own)
                 area = area.difference(lv_all)
             add(f"floor: {r.name}", "floor", prism(area, E, E + FLOOR_MM), fill, r.name, r.type)
             lx, ly = label_point(plan, r, rules)
@@ -413,24 +419,25 @@ def build_model3d(plan: Plan, rules: dict, cut_height: float | None = None) -> M
                     mm.apply_translation((0, 0, E))
                     meshes.append(mm)
             if meshes:
-                add(name, kind, trimesh.util.concatenate(meshes), color, slot=info["slot"])
+                add(name, kind, trimesh.util.concatenate(meshes), color, slot=info["slot"], item=g.el.id,
+                    own=MAT.own(rules, g.el.material, info.get("material")))
             if caps:
-                add(name + " cut", "wall_cut", trimesh.util.concatenate(caps), col["wall_cut"])
+                add(name + " cut", "wall_cut", trimesh.util.concatenate(caps), col["wall_cut"], item=g.el.id)
 
         # --- furniture and fixtures, standing on the floor finish; cut like the walls
         for f in sub.furniture:
             if not sub.has_room(f.room):
                 continue
-            by_kind: dict[str, list] = {}
-            for poly, z0, z1, slot in plan_solids(sub, rules, f):
+            by_kind: dict[tuple, list] = {}
+            for poly, z0, z1, slot, own in plan_solids(sub, rules, f):
                 lo, hi = E + FLOOR_MM + z0, min(E + FLOOR_MM + z1, cut)
                 m = prism(poly, lo, hi) if hi > lo else None
                 if m is not None:
-                    by_kind.setdefault(PART_KIND.get(slot, "furniture"), []).append(m)
+                    by_kind.setdefault((PART_KIND.get(slot, "furniture"), own), []).append(m)
             rtype = sub.room(f.room).type
-            for kind, ms in by_kind.items():
+            for (kind, own), ms in by_kind.items():
                 color = col.get(kind, col.get("furniture", [176, 138, 98]))
-                add(f"{f.label or f.kind.replace('_', ' ')} {f.id}", kind, trimesh.util.concatenate(ms), color, f.room, rtype)
+                add(f"{f.label or f.kind.replace('_', ' ')} {f.id}", kind, trimesh.util.concatenate(ms), color, f.room, rtype, own=own, item=f.id)
 
         # --- stairs that start on this storey: one solid stepped block, then the balustrade.
         # They are never cut: a dollhouse view of this floor shows its whole stair, as plans do.

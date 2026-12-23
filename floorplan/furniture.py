@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import polygonize, unary_union
 
+from . import materials as MAT
+
 # kind: width (along the front), depth, height, label, which material slot, words that name it
 KINDS: dict[str, dict] = {
     "bed": {"w": 1800, "d": 2000, "h": 520, "label": "Double bed", "slot": "furniture", "words": r"bed(?!room|side)|double|queen|king"},
@@ -102,6 +104,8 @@ def check_kind(entry: dict) -> dict:
     if slot not in SLOTS:
         raise ValueError(f"slot (which material it takes) is one of {', '.join(SLOTS)}")
     out["slot"] = slot
+    if entry.get("material"):
+        out["material"] = str(entry["material"])
     parts = entry.get("parts") or []
     if not isinstance(parts, list) or len(parts) > 60:
         raise ValueError("parts is a list of up to 60 boxes and cylinders")
@@ -121,6 +125,8 @@ def check_kind(entry: dict) -> dict:
             if pt["slot"] not in SLOTS:
                 raise ValueError(f"{what}: slot is one of {', '.join(SLOTS)}")
             c["slot"] = pt["slot"]
+        if pt.get("material"):
+            c["material"] = str(pt["material"])
         out["parts"].append(c)
     lines = entry.get("lines") or []
     if not isinstance(lines, list) or len(lines) > 100:
@@ -484,7 +490,8 @@ def plan_lines(plan, rules, f) -> list[list[tuple[float, float]]]:
     return symbol(kind, fr, kinds[kind])
 
 
-def plan_solids(plan, rules, f) -> list[tuple[Polygon, float, float, str]]:
+def plan_solids(plan, rules, f) -> list[tuple[Polygon, float, float, str, str | None]]:
+    """The piece's 3D parts in plan coordinates: (footprint, z0, z1, slot, its own material's id or None)."""
     rect, fr = placed(plan, rules, f)
     shape = None
     if f.shape:
@@ -494,7 +501,17 @@ def plan_solids(plan, rules, f) -> list[tuple[Polygon, float, float, str]]:
             shape = None  # (nearly) its own box: the kind's usual shape looks better than a plain block
     kinds = all_kinds(rules)
     kind = f.kind if f.kind in kinds else "furniture"
-    return solids(kind, fr, f.height, shape, kinds[kind])
+    out = solids(kind, fr, f.height, shape, kinds[kind])
+    info = kinds[kind]
+    own = [pt.get("material") for pt in info.get("parts") or []] if info.get("custom") else []
+    own = own if len(own) == len(out) else [None] * len(out)
+    soft = any(slot == "upholstery" for *_, slot in out)  # a sofa's or a bed's material is its fabric, not its frame
+
+    def mat(slot: str, part: str | None) -> str | None:
+        main = slot == "upholstery" or not soft
+        return MAT.own(rules, f.material if main else None, part, info.get("material") if main else None)
+
+    return [(p, z0, z1, slot, mat(slot, pm)) for (p, z0, z1, slot), pm in zip(out, own)]
 
 
 def footprint_poly(plan, rules, f) -> Polygon:
@@ -525,6 +542,17 @@ def turn(points: list, old: str, new: str) -> list:
     a = math.radians((ANGLE[new] - ANGLE[old]) % 360)
     c, s = round(math.cos(a)), round(math.sin(a))
     return [(round(x * c - y * s, 1), round(x * s + y * c, 1)) for x, y in points]
+
+
+def face(f, facing: str) -> None:
+    """Turn a placed piece to face another way, on the spot, with the drawing's own lines."""
+    if facing == f.facing:
+        return
+    if (f.facing in ("N", "S")) != (facing in ("N", "S")):
+        f.w, f.d = f.d, f.w
+    f.outline = [turn(ln, f.facing, facing) for ln in f.outline]
+    f.shape = turn(f.shape, f.facing, facing)
+    f.facing = facing
 
 
 def against_wall(side: str, position: float, fw: float, fd: float, cw: float, cd: float, gap: float = 0) -> tuple[float, float]:

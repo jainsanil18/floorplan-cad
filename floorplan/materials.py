@@ -372,6 +372,22 @@ def finish(rules: dict, slot: str, room_type: str | None = None) -> str | None:
     return f or None
 
 
+def own(rules: dict, *ids) -> str | None:
+    """The first of these material ids that is in the library: a piece's own, else its kind's. One that has been
+    deleted is passed over, so the part goes back to its slot's finish."""
+    lib = library(rules)
+    return next((m for m in ids if m and m in lib), None)
+
+
+def check_id(rules: dict, mid: str | None) -> str | None:
+    """A material id as given to a tool: '' or None is no material of its own; an unknown one is refused."""
+    if not mid:
+        return None
+    if mid not in library(rules):
+        raise ValueError(f"no material {mid!r}: list_materials shows them, add_material makes one")
+    return mid
+
+
 def describe(rules: dict) -> dict:
     """Everything a UI or Claude needs: the library and what each part uses."""
     from .rules import defaults

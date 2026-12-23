@@ -240,6 +240,8 @@ def check_kind(entry: dict) -> dict:
         if not (isinstance(color, list) and len(color) in (3, 4) and all(isinstance(c, (int, float)) and 0 <= c <= 255 for c in color)):
             raise ValueError("color is [r, g, b] (0-255), its plain 3D colour when no material is set")
         out["color"] = [int(c) for c in color]
+    if entry.get("material"):
+        out["material"] = str(entry["material"])  # its own, whatever the slot's finish is
     z_refs = Z_REFS[bucket]
     if bucket == "point":
         out["shape"] = _choice(entry, "shape", SHAPES, "rect", "shape")

@@ -78,8 +78,34 @@ def _camera(center, radius, az, el):
     return eye, r, u, f
 
 
+def _textures(model: Model3D, rules: dict, eye, f, scale: float) -> dict[int, tuple]:
+    """Each textured part's picture, square, no finer than the pixels it lands on (finer ones only sparkle)."""
+    import io
+
+    from . import materials as MAT
+
+    out, read = {}, {}
+    for i, p in enumerate(model.parts):
+        if not p.material or p.kind == "wall_cut" or not len(p.mesh.faces):
+            continue
+        b = MAT.image_bytes(rules, p.material)
+        if b is None:
+            continue
+        m = MAT.material(rules, p.material)
+        size_mm = float(m.get("size_mm", 1000))
+        px_per_mm = scale / max(float((p.mesh.bounds.mean(axis=0) - eye) @ f), 1.0)
+        n = int(np.clip(2 ** round(math.log2(max(size_mm * px_per_mm, 1))), 1, 512))
+        key = (p.material, n)
+        if key not in read:
+            pic = np.asarray(Image.open(io.BytesIO(b[0])).convert("RGB").resize((n, n), Image.BOX), float)
+            read[key] = pic * (np.array(MAT.to_rgb(m["tint"])) / 255 if m.get("tint") else 1.0)
+        out[i] = (read[key], size_mm)
+    return out
+
+
 def render_png(model: Model3D, path: str | Path, view: str = "dollhouse", size=(1200, 900), title: str | None = None,
-               labels: bool = True, ss: int = 2) -> Path:
+               labels: bool = True, ss: int = 2, rules: dict | None = None) -> Path:
+    """rules: with them, textured materials show their texture (planks, tiles), as in the viewer; without, their average colour."""
     if view not in VIEWS:
         raise ValueError(f"view must be one of {sorted(VIEWS)}")
     W, H = size[0] * ss, size[1] * ss
@@ -110,6 +136,8 @@ def render_png(model: Model3D, path: str | Path, view: str = "dollhouse", size=(
     sky = np.array([0.0, 0.0, 1.0])
     shade = 0.58 + 0.27 * np.abs(N @ light) + 0.15 * np.abs(N @ sky)
     C[:, :3] = np.clip(C[:, :3] * shade[:, None], 0, 255)
+    part = np.concatenate([np.full(len(p.mesh.triangles), i) for i, p in enumerate(model.parts)])
+    axis = np.abs(N).argmax(axis=1)  # the side a triangle is flattest to: how its texture is laid (as in the viewer)
 
     rel = T - eye
     cx, cy, cz = rel @ r, rel @ u, rel @ f
@@ -121,6 +149,8 @@ def render_png(model: Model3D, path: str | Path, view: str = "dollhouse", size=(
     oy = H / 2 + scale * (my0 + my1) / 2
     X = ox + scale * sx
     Y = oy - scale * sy
+
+    tex = _textures(model, rules, eye, f, scale) if rules else {}
 
     zbuf = np.full((H, W), np.inf)
     img = np.full((H, W, 3), 255.0)
@@ -145,12 +175,20 @@ def render_png(model: Model3D, path: str | Path, view: str = "dollhouse", size=(
         depth = 1.0 / (w0 / z[0] + w1 / z[1] + w2 / z[2])
         zb = zbuf[y0:y1 + 1, x0:x1 + 1]
         hit = inside & (depth < zb - 1e-3)
+        colour = C[i, :3]
+        if part[i] in tex and np.count_nonzero(hit) > 24:  # (a speck keeps the average colour) the point of the surface behind each pixel, and the texture there
+            pic, size_mm = tex[part[i]]
+            d = depth[hit][:, None]
+            at = d * (w0[hit][:, None] * T[i, 0] / z[0] + w1[hit][:, None] * T[i, 1] / z[1] + w2[hit][:, None] * T[i, 2] / z[2])
+            u_, v_ = (at[:, 1] if axis[i] == 0 else at[:, 0]), (at[:, 1] if axis[i] == 2 else at[:, 2])
+            n_ = len(pic)
+            colour = np.clip(pic[(-v_ / size_mm * n_).astype(int) % n_, (u_ / size_mm * n_).astype(int) % n_] * shade[i], 0, 255)
         if blend:
             a = C[i, 3] / 255
-            img[y0:y1 + 1, x0:x1 + 1][hit] = img[y0:y1 + 1, x0:x1 + 1][hit] * (1 - a) + C[i, :3] * a
+            img[y0:y1 + 1, x0:x1 + 1][hit] = img[y0:y1 + 1, x0:x1 + 1][hit] * (1 - a) + colour * a
             return
         zb[hit] = depth[hit]
-        img[y0:y1 + 1, x0:x1 + 1][hit] = C[i, :3]
+        img[y0:y1 + 1, x0:x1 + 1][hit] = colour
         kbuf[y0:y1 + 1, x0:x1 + 1][hit] = K[i]
 
     for i in np.where(~A)[0]:

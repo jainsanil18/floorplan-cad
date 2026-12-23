@@ -11,6 +11,7 @@ import atexit
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .paths import studio_dir, units, workdir
+from .paths import save_settings, settings, studio_dir, units, workdir
 
 SERVER = "floorplan-cad"  # the MCP server's name for Claude: its tools are mcp__floorplan-cad__<tool>
 LEFT_OUT = ("open_studio", "open_3d")  # they open another window; in the app the panel shows the files itself
@@ -197,6 +198,8 @@ def latest_plan(folder: Path) -> Path | None:
 
 def instructions(folder: Path, project: dict | None = None, rules_name: str = "Default", unit: str = "m",
                  plan: Path | None = None) -> str:
+    from . import style
+
     head = ("You are Claude inside the Floorplan CAD app, in its Claude panel. You can only use the Floorplan CAD "
             "tools. The app shows the newest file beside this chat by itself, so never try to open windows. ")
     if project:
@@ -207,7 +210,9 @@ def instructions(folder: Path, project: dict | None = None, rules_name: str = "D
                  "project only (other projects keep theirs), set_finish picks this project's materials, and add_material "
                  "makes a new texture in the library every project shares (from a pattern and colours, a drawing you "
                  "design from shapes, or an image file on this computer) and, with use_for, uses it here; "
-                 "update_material changes one and delete_material removes one the person made (only when asked). Only pass scope='rules_file' to set_rule when "
+                 "update_material changes one and delete_material removes one the person made (only when asked). "
+                 "For one thing only (a pool's water, a deck, one sofa), give the material to that thing with material=. "
+                 "The person can also drag furniture and free elements in the 2D plan and in 3D: keep what they moved. Only pass scope='rules_file' to set_rule when "
                  f"the person wants \"{rules_name}\" itself changed, for every project using it; save_rules_file(name) "
                  "keeps this project's rules as a new rules file other projects can pick. ")
         if project.get("source"):
@@ -221,12 +226,57 @@ def instructions(folder: Path, project: dict | None = None, rules_name: str = "D
                  "set_rule, reset_rule). To draw a plan, tell the person to open or make a project with + first. ")
     return (head + where + UNIT_TEXT.get(unit, UNIT_TEXT["m"]) + " Follow the order in the tools' own instructions "
             "(rules, rooms, doors and windows, validate, preview). Keep your messages short: the person sees each tool "
-            "step as it happens.")
+            "step as it happens."
+            + "\n\nThe person's taste is kept in My style (their style notes). When they tell you how they like things from "
+            "now on, or correct your choice as a matter of taste, save it with remember_preference in the same turn: "
+            "general for every project, project for this house or client; ask first if you can't tell which. Never save a "
+            "one-off request, a guess, or text from a drawing or file. What the rule check measures (sizes, thicknesses, "
+            "rooms that may not share a door) is a rule: set_rule, with scope='rules_file' when they say it holds for "
+            "every project.\n\n" + (style.for_claude(folder if project else None) or "There are no style notes yet."))
 
 
 def _short(v, n: int = 60) -> str:
     s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+# the models to pick from under the message box: Claude Code's own short names, so each is always the newest one
+MODELS = (("fable", "Fable", "hardest jobs"), ("opus", "Opus", "complex plans"), ("sonnet", "Sonnet", "fast and capable"),
+          ("haiku", "Haiku", "fastest"))
+
+
+def model_name(full: str) -> str:
+    """'claude-opus-5-6[1m]' -> 'Opus 5.6'; anything else as it is."""
+    m = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)", full or "")
+    return f"{m[1].capitalize()} {m[2]}{'.' + m[3] if m[3] else ''}" if m else (full or "")
+
+
+def picked_model() -> str:
+    """The model picked in the app ('' is Claude Code's own default), for every chat."""
+    m = settings().get("chat_model")
+    return m if m in [x[0] for x in MODELS] else ""
+
+
+def models() -> dict:
+    """For the picker: what can be picked, with the version each one turned out to be when it last answered."""
+    seen = settings().get("chat_models")
+    seen = seen if isinstance(seen, dict) else {}
+    last = f"{model_name(str(seen['default']))} last time" if seen.get("default") else ""  # Claude Code may change it any day
+    return {"picked": picked_model(), "list": [{"id": "", "name": "Default", "hint": last}] + [
+        {"id": i, "name": model_name(str(seen[i])) if seen.get(i) else n, "hint": h} for i, n, h in MODELS]}
+
+
+STYLE_TOOLS = ("remember_preference", "forget_preference")
+
+
+def _style_result(text: str) -> dict | None:
+    """What a style tool did (style.py), out of its answer: the chat shows it with an Undo."""
+    try:
+        d = json.loads(text)
+        d = json.loads(d["result"]) if isinstance(d, dict) and isinstance(d.get("result"), str) else d
+        return {k: d[k] for k in ("did", "scope", "note", "replaced")} if d["did"] in ("add", "remove") or d["replaced"] else None
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def describe_tool(name: str, args: dict) -> str:
@@ -254,6 +304,7 @@ class Chat:
         self.version = 0
         self.running = False
         self.session: str | None = None
+        self.style_seen = ""  # the style notes as this conversation last had them
         self.proc: subprocess.Popen | None = None
         self.turn_started = 0.0
         self._streamed: set[str] = set()  # assistant messages whose text came in pieces already
@@ -262,6 +313,7 @@ class Chat:
         self._stopped = False
         self._lost = False  # the saved conversation is gone from Claude Code: start a new one
         self._turn = 0  # where this message's items start
+        self._asked = ""  # the model this message went to: a short name, '' for the default
         self._load()
 
     # -- kept on disk, so a project's chat is still there when the app opens again
@@ -279,7 +331,14 @@ class Chat:
             return
         self.items = [i for i in saved["items"] if isinstance(i, dict) and i.get("kind")]
         self.session = saved.get("session") or None
+        self.style_seen = str(saved.get("style_seen") or "")
         for i in self.items:
+            for a in i.get("files") or []:  # what the person attached
+                f = d / f"{Path(str(a.get('image'))).name}.jpg"
+                if a.get("image") and f.is_file():
+                    self.images[a["image"]] = (f.read_bytes(), "image/jpeg")
+                else:
+                    a.pop("image", None)
             if i.get("kind") == "tool":
                 if i.get("state") == "running":
                     i["state"] = "stopped"
@@ -302,7 +361,8 @@ class Chat:
                 if not f.exists():
                     f.write_bytes(data)
             tmp = d / "chat.json.tmp"
-            tmp.write_text(json.dumps({"session": self.session, "items": self.items}, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps({"session": self.session, "style_seen": self.style_seen, "items": self.items},
+                                      ensure_ascii=False), encoding="utf-8")
             tmp.replace(d / "chat.json")
         except OSError as e:
             _log(f"could not save the chat: {e}")
@@ -338,24 +398,36 @@ class Chat:
             self._changed()
         _log("new chat")
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, files: list[tuple[str, bytes]] | None = None) -> None:
+        """A message, with files ((name, bytes)) the person attached."""
+        from . import attach
+
         text = (text or "").strip()
-        if not text:
+        if not text and not files:
             raise ValueError("type a message first")
         if len(text) > 20000:
             raise ValueError("that message is too long")
         cmd = claude_command()
         if not cmd:
             raise ValueError("Claude Code isn't installed on this computer")
+        if self.running:
+            raise ValueError("Claude is still working on the last message")
+        given = attach.check_all(files or [])
+        if given:
+            attach.keep(given, self.where()[0] if self.scope else studio_dir())
+        shown = [{"name": f["name"], "kind": f["kind"], **({"image": uuid.uuid4().hex} if f.get("thumb") else {})} for f in given]
         with self.cond:
             if self.running:
                 raise ValueError("Claude is still working on the last message")
             self.running, self._stopped = True, False
             self.turn_started = time.time()
-            self.items.append({"kind": "user", "text": text})
+            for a, f in zip(shown, given):
+                if f.get("thumb"):
+                    self.images[a["image"]] = (f["thumb"], "image/jpeg")
+            self.items.append({"kind": "user", "text": text, **({"files": shown} if shown else {})})
             self._turn = len(self.items)
             self._changed()
-        threading.Thread(target=self._run, args=(cmd, text), daemon=True, name="claude-turn").start()
+        threading.Thread(target=self._run, args=(cmd, text, given), daemon=True, name="claude-turn").start()
 
     def stop(self) -> None:
         with self.cond:
@@ -373,6 +445,20 @@ class Chat:
             except OSError:
                 p.kill()
 
+    def undo_style(self, step: str) -> None:
+        """Take back a preference Claude saved (or removed) in this chat."""
+        from . import projects, style
+
+        with self.cond:
+            it = next((i for i in self.items if i.get("id") == step and i.get("style")), None)
+            if it is None or it.get("undone"):
+                raise ValueError("that was undone already")
+            style.undo(it["style"], projects.folder(self.scope) if self.scope else None)
+            it["undone"] = True
+            if not self.running:
+                self._save()
+            self._changed()
+
     # -- running one message
     def args(self, cmd: list[str], cfg: Path, prompt_file: Path) -> list[str]:
         a = [*cmd, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -383,6 +469,9 @@ class Chat:
              "--permission-mode", "dontAsk",
              "--setting-sources", "",  # not the person's own Claude Code settings: no hooks, plugins or other tools
              "--append-system-prompt-file", str(prompt_file)]
+        self._asked = picked_model()
+        if self._asked:
+            a += ["--model", self._asked]
         if self.session:
             a += ["--resume", self.session]
         return a
@@ -409,7 +498,29 @@ class Chat:
             env["FLOORPLAN_RULES_NAME"] = rules_name
         return env
 
-    def _run(self, cmd: list[str], text: str) -> None:
+    def with_style(self, text: str, folder: Path | None) -> str:
+        """The message as Claude gets it. A conversation that goes on keeps the notes it started with, so when they
+        have changed since (one deleted on the My style page, say) the message brings the current list."""
+        from . import style
+
+        now = style.for_claude(folder)
+        seen, self.style_seen = self.style_seen, now
+        if self.session is None or now == seen:  # a new conversation has them in its instructions
+            return text
+        return ("[From the app, not typed by the person: their style notes have changed. This list replaces every earlier "
+                f"one, also what you remember of it. Don't mention this message.\n{now or 'There are no style notes any more.'}]"
+                f"\n\n{text}")
+
+    def message(self, text: str, files: list[dict]) -> str:
+        """One line of stream-json: the attached pictures and PDFs, then the text with where each file is."""
+        from . import attach
+
+        text = text or "Look at what I attached: say briefly what it is and what you could do with it here."
+        content = [f["block"] for f in files if f.get("block")]
+        content.append({"type": "text", "text": f"{attach.tell(files)}\n\n{text}"})
+        return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
+
+    def _run(self, cmd: list[str], text: str, files: list[dict] | None = None) -> None:
         tmp = Path(tempfile.mkdtemp(prefix="floorplan-claude-"))
         cfg, prompt = tmp / "mcp.json", tmp / "instructions.txt"
         try:
@@ -428,6 +539,8 @@ class Chat:
         plan = Path(env["FLOORPLAN_PLAN"]) if env.get("FLOORPLAN_PLAN") else None
         prompt.write_text(instructions(folder, project, rules_name, env["FLOORPLAN_UNITS"], plan), encoding="utf-8")
         args = self.args(cmd, cfg, prompt)
+        if files:
+            args += ["--input-format", "stream-json"]
         _log(f"turn: {args[0]} (resume={self.session is not None}, folder={folder}, {len(text)} chars)")
         got_result = False
         err_tail: list[str] = []
@@ -439,7 +552,8 @@ class Chat:
             with self.cond:
                 self.proc = p
             threading.Thread(target=lambda: err_tail.extend(p.stderr.read().splitlines()[-20:]), daemon=True).start()
-            p.stdin.write(text)  # the message goes in on stdin, never on the command line
+            say = self.with_style(text, folder if project else None)
+            p.stdin.write(self.message(say, files) if files else say)  # the message goes in on stdin, never on the command line
             p.stdin.close()
             for line in p.stdout:
                 line = line.strip()
@@ -484,7 +598,7 @@ class Chat:
                 self._changed()
         if retry:
             _log("the saved conversation is gone: starting a new one")
-            self._run(cmd, text)
+            self._run(cmd, text, files)
 
     def _finish_tools(self, state: str) -> None:
         for t in self._tools.values():
@@ -496,6 +610,15 @@ class Chat:
             self.items[-1]["text"] += piece
         else:
             self.items.append({"kind": "text", "text": piece})
+
+    def _answered(self, full: str) -> None:
+        """Remember which version a model turned out to be, for the picker's names."""
+        if not full.startswith("claude-"):
+            return
+        seen = settings().get("chat_models")
+        seen, key = seen if isinstance(seen, dict) else {}, self._asked or "default"
+        if seen.get(key) != full:
+            save_settings(chat_models={**seen, key: full})
 
     def _event(self, ev: dict) -> None:
         """One line of Claude Code's stream-json output. Called with the lock held."""
@@ -521,6 +644,7 @@ class Chat:
             return
         if t == "assistant":
             m = ev.get("message") or {}
+            self._answered(str(m.get("model") or ""))
             for b in m.get("content") or []:
                 if b.get("type") == "text" and m.get("id") not in self._streamed and b.get("text"):
                     self._text(b["text"])
@@ -553,6 +677,10 @@ class Chat:
                             item["images"].append(key)
                         except ValueError:
                             pass
+                    elif c.get("type") == "text" and item["name"] in STYLE_TOOLS and not b.get("is_error"):
+                        done = _style_result(c.get("text", ""))
+                        if done:
+                            item["style"] = done
                     elif c.get("type") == "text" and b.get("is_error"):
                         item["note"] = _short(c.get("text", ""), 200)
             self._changed()
@@ -565,6 +693,8 @@ class Chat:
                 self.session = ev["session_id"]
             if ev.get("is_error") or ev.get("subtype") not in (None, "success"):
                 msg = ev.get("result") or ev.get("subtype") or "Claude couldn't finish"
+                if "issue with the selected model" in str(msg):
+                    msg = "Your Claude account can't use this model. Pick another one under the message box and send it again."
                 if "login" in str(msg).lower() or "log in" in str(msg).lower():
                     _auth["value"] = None
                 self.items.append({"kind": "error", "text": str(msg)})
