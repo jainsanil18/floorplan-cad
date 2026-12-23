@@ -1,6 +1,6 @@
 [project]
 name = "floorplan-cad"
-version = "0.3.8"
+version = "0.3.9"
 description = "Rule-checked floor plan engine that writes AutoCAD-compatible DXF, driven by Claude over MCP"
 requires-python = ">=3.11"
 license = "Apache-2.0"
